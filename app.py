@@ -913,13 +913,16 @@ def login():
                 ONLINE_USERS[u_lower] = get_local_now()
                 # Determine role: username "admin" is always admin, others are user
                 role = "admin" if u_lower == MASTER_ADMIN_USER else "user"
+                active_break = database.db_get_user_active_break(u_lower)
                 return jsonify({
                     "success": True,
                     "user": {
                         "username": u["username"],
                         "name": u["name"],
                         "role": role,
-                        "reports_access": u.get("reports_access", "false")
+                        "reports_access": u.get("reports_access", "false"),
+                        "break_mode": bool(active_break),
+                        "active_break": active_break
                     }
                 })
                 
@@ -948,7 +951,14 @@ def user_heartbeat():
         username = username.strip().lower()
         if username:
             ONLINE_USERS[username] = get_local_now()
-            return jsonify({"success": True, "username": username, "status": "online"})
+            active_break = database.db_get_user_active_break(username)
+            return jsonify({
+                "success": True,
+                "username": username,
+                "status": "break" if active_break else "online",
+                "break_mode": bool(active_break),
+                "active_break": active_break
+            })
         return jsonify({"error": "invalid_input", "message": "Username is required."}), 400
     except Exception as e:
         return jsonify({"error": "error", "message": str(e)}), 500
@@ -2081,6 +2091,410 @@ def save_quick_links():
     except Exception as e:
         return jsonify({"error": "error", "message": str(e)}), 500
 
+QUICK_TASK_PRESETS = [
+    {"label": "Ticket Follow-up", "description": "Ticket follow-up and customer update"},
+    {"label": "Link Down Check", "description": "Link down troubleshooting and RFO check"},
+    {"label": "OLT / ONU T-Shoot", "description": "OLT / ONU optical & MAC troubleshooting"},
+    {"label": "BGP / Routing", "description": "BGP peering / routing verification"},
+    {"label": "Customer Support", "description": "Customer technical support & call handling"},
+    {"label": "CR Implementation", "description": "CR / network configuration implementation"},
+    {"label": "Core / Peering", "description": "Core / aggregation / peering health check"},
+    {"label": "Monitoring", "description": "NOC real-time link & alarm monitoring"},
+    {"label": "Meeting", "description": "Team / operational coordination meeting"},
+    {"label": "Shift Handover", "description": "Shift handover & pending task review"},
+]
+
+
+def _normalize_eng_name(name):
+    return " ".join(str(name or "").strip().lower().replace("sh", "s").split())
+
+
+def _is_time_in_shift(now_dt, start_str, end_str):
+    if not start_str or not end_str:
+        return False
+    try:
+        s_parts = [int(x) for x in str(start_str).strip().split(":")[:2]]
+        e_parts = [int(x) for x in str(end_str).strip().split(":")[:2]]
+        if len(s_parts) < 2 or len(e_parts) < 2:
+            return False
+        cur_min = now_dt.hour * 60 + now_dt.minute
+        s_min = s_parts[0] * 60 + s_parts[1]
+        e_min = e_parts[0] * 60 + e_parts[1]
+        if s_min <= e_min:
+            return s_min <= cur_min <= e_min
+        return cur_min >= s_min or cur_min <= e_min
+    except Exception:
+        return False
+
+
+def compute_duty_status_payload(target_date=None):
+    now_dt = get_local_now()
+    date_str = (target_date or "").strip() or now_dt.strftime("%Y-%m-%d")
+
+    users = database.db_get_users()
+    roster = database.db_get_roster()
+    shifts = database.db_get_shifts()
+    tasks = database.db_get_filtered_dashboard_tasks()
+    active_breaks = database.db_get_active_breaks()
+    breaks_summary = database.db_get_breaks_summary(date_str)
+    eng_break_map = {e["username"].lower(): e for e in breaks_summary.get("by_engineer", [])}
+
+    today_roster = []
+    for r in roster:
+        r_date = str(r.get("date") or "").strip().split("T")[0].split(" ")[0]
+        if r_date == date_str:
+            today_roster.append(r)
+    has_roster_today = len(today_roster) > 0
+
+    non_admin_users = [
+        u for u in users
+        if u["username"].strip().lower() != MASTER_ADMIN_USER
+        and u["name"].strip().lower() != "system administrator"
+    ]
+
+    # Map every engineer by normalized name / username
+    roster_names_seen = {}
+    for r in today_roster:
+        owner = str(r.get("owner") or "").strip()
+        if owner:
+            roster_names_seen[owner.lower()] = owner
+
+    user_by_key = {}
+    for u in non_admin_users:
+        user_by_key[u["username"].strip().lower()] = u
+        user_by_key[u["name"].strip().lower()] = u
+
+    # Build unified engineer records
+    seen_usernames = set()
+    engineers_raw = []
+
+    def _find_roster_entry(display_name, username):
+        n1 = _normalize_eng_name(display_name)
+        n2 = _normalize_eng_name(username)
+        for r in today_roster:
+            ro = str(r.get("owner") or "").strip()
+            rn = _normalize_eng_name(ro)
+            if not rn:
+                continue
+            if rn == n1 or rn == n2 or (len(rn) >= 3 and (rn in n1 or n1 in rn)):
+                return r
+        return None
+
+    def _find_active_tasks(display_name, username):
+        d_low = display_name.strip().lower()
+        u_low = username.strip().lower()
+        matched = []
+        for t in tasks:
+            if t.get("status") != "In Progress":
+                continue
+            t_owner = str(t.get("owner") or "").strip().lower()
+            if t_owner == d_low or t_owner == u_low:
+                start_str = t.get("start_time") or ""
+                elapsed_fmt = ""
+                if start_str:
+                    elapsed_fmt = calculate_duration(start_str, now_dt.strftime("%Y-%m-%d %H:%M"))
+                matched.append({
+                    "id": t.get("id"),
+                    "description": t.get("description", ""),
+                    "start_time": start_str,
+                    "elapsed_formatted": elapsed_fmt or "0m",
+                })
+        return matched
+
+    for u in non_admin_users:
+        u_lower = u["username"].strip().lower()
+        if u_lower in seen_usernames:
+            continue
+        seen_usernames.add(u_lower)
+        display_name = u["name"].strip() or u["username"].strip()
+
+        r_entry = _find_roster_entry(display_name, u_lower)
+        shift_code = (r_entry.get("code") or "").strip().upper() if r_entry else ""
+        shift_name = (r_entry.get("shift_name") or "").strip() if r_entry else ""
+        shift_start = (r_entry.get("start_time") or "").strip() if r_entry else ""
+        shift_end = (r_entry.get("end_time") or "").strip() if r_entry else ""
+        if r_entry and (not shift_start or not shift_end) and shift_code in shifts:
+            shift_start = shifts[shift_code].get("start", "")
+            shift_end = shifts[shift_code].get("end", "")
+
+        is_off = False
+        if r_entry:
+            sn_low = shift_name.lower()
+            if shift_code in ("D/O", "DO", "LEAVE", "HOLIDAY", "OFF") or any(
+                k in sn_low for k in ("day off", "duty off", "holiday", "leave")
+            ):
+                is_off = True
+
+        on_roster_shift = bool(r_entry) and (not is_off) and _is_time_in_shift(now_dt, shift_start, shift_end)
+        active_break = active_breaks.get(u_lower)
+        is_heartbeat_online = (
+            u_lower in ONLINE_USERS
+            and (now_dt - ONLINE_USERS[u_lower]).total_seconds() < ONLINE_TIMEOUT_SECONDS
+        )
+        is_online = is_heartbeat_online or bool(active_break)
+        active_tasks = _find_active_tasks(display_name, u_lower)
+        is_busy = len(active_tasks) > 0
+
+        if active_break:
+            state = "break"
+            state_label = f"Break Mode ({active_break['category']})"
+        elif is_busy:
+            state = "busy"
+            state_label = "Busy"
+        elif is_online:
+            state = "available"
+            state_label = "Online (Available)"
+        else:
+            state = "offline"
+            state_label = "Offline"
+
+        # Determine if this engineer is counted as "on duty now"
+        if has_roster_today:
+            is_on_duty_now = on_roster_shift or is_online or is_busy
+        else:
+            is_on_duty_now = is_online or is_busy
+
+        b_stats = eng_break_map.get(u_lower, {})
+        engineers_raw.append({
+            "username": u["username"],
+            "name": display_name,
+            "shift_code": shift_code,
+            "shift_name": shift_name,
+            "shift_start": shift_start,
+            "shift_end": shift_end,
+            "on_roster_shift": on_roster_shift,
+            "is_on_duty_now": is_on_duty_now,
+            "is_online": is_online,
+            "in_break": bool(active_break),
+            "is_busy": is_busy,
+            "state": state,
+            "state_label": state_label,
+            "active_break": active_break,
+            "active_tasks": active_tasks,
+            "today_breaks_count": b_stats.get("total_count", 0),
+            "today_breaks_seconds": b_stats.get("total_seconds", 0),
+            "today_breaks_minutes": b_stats.get("total_minutes", 0.0),
+            "today_breaks_formatted": b_stats.get("formatted", "0s"),
+        })
+
+    # Include any roster-only engineers not in users table who are on shift today
+    for r in today_roster:
+        ro = str(r.get("owner") or "").strip()
+        if not ro:
+            continue
+        r_low = ro.lower()
+        if r_low in user_by_key:
+            continue
+        # Check fuzzy match against seen users
+        matched_seen = any(
+            _normalize_eng_name(e["name"]) == _normalize_eng_name(ro)
+            for e in engineers_raw
+        )
+        if matched_seen:
+            continue
+        shift_code = (r.get("code") or "").strip().upper()
+        shift_name = (r.get("shift_name") or "").strip()
+        shift_start = (r.get("start_time") or "").strip()
+        shift_end = (r.get("end_time") or "").strip()
+        if (not shift_start or not shift_end) and shift_code in shifts:
+            shift_start = shifts[shift_code].get("start", "")
+            shift_end = shifts[shift_code].get("end", "")
+        is_off = shift_code in ("D/O", "DO", "LEAVE", "HOLIDAY", "OFF") or any(
+            k in shift_name.lower() for k in ("day off", "duty off", "holiday", "leave")
+        )
+        on_roster_shift = (not is_off) and _is_time_in_shift(now_dt, shift_start, shift_end)
+        active_tasks = _find_active_tasks(ro, r_low)
+        is_busy = len(active_tasks) > 0
+        state = "busy" if is_busy else "offline"
+        is_on_duty_now = on_roster_shift or is_busy
+        engineers_raw.append({
+            "username": r_low,
+            "name": ro,
+            "shift_code": shift_code,
+            "shift_name": shift_name,
+            "shift_start": shift_start,
+            "shift_end": shift_end,
+            "on_roster_shift": on_roster_shift,
+            "is_on_duty_now": is_on_duty_now,
+            "is_online": False,
+            "in_break": False,
+            "is_busy": is_busy,
+            "state": state,
+            "state_label": "Busy" if is_busy else "Offline",
+            "active_break": None,
+            "active_tasks": active_tasks,
+            "today_breaks_count": 0,
+            "today_breaks_seconds": 0,
+            "today_breaks_minutes": 0.0,
+            "today_breaks_formatted": "0s",
+        })
+
+    state_rank = {"available": 0, "busy": 1, "break": 2, "offline": 3}
+    engineers_raw.sort(key=lambda e: (0 if e["is_on_duty_now"] else 1, state_rank.get(e["state"], 9), e["name"].lower()))
+
+    on_duty_engineers = [e for e in engineers_raw if e["is_on_duty_now"]]
+    available_count = sum(1 for e in on_duty_engineers if e["state"] == "available")
+    busy_count = sum(1 for e in on_duty_engineers if e["state"] == "busy")
+    break_count = sum(1 for e in on_duty_engineers if e["state"] == "break")
+    offline_on_duty_count = sum(1 for e in on_duty_engineers if e["state"] == "offline")
+
+    return {
+        "server_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "date": date_str,
+        "has_roster_today": has_roster_today,
+        "break_categories": database.BREAK_CATEGORIES,
+        "quick_task_presets": QUICK_TASK_PRESETS,
+        "summary": {
+            "on_duty_count": len(on_duty_engineers),
+            "available_count": available_count,
+            "busy_count": busy_count,
+            "break_count": break_count,
+            "offline_on_duty_count": offline_on_duty_count,
+        },
+        "engineers": on_duty_engineers,
+        "all_engineers": engineers_raw,
+        "break_categories_today": breaks_summary["categories"],
+        "break_totals_today": breaks_summary["totals"],
+        "break_by_engineer_today": breaks_summary["by_engineer"],
+        "recent_breaks_today": breaks_summary["recent_breaks"],
+    }
+
+
+@app.route("/api/task-presets", methods=["GET"])
+def get_task_presets():
+    return jsonify({
+        "quick_task_presets": QUICK_TASK_PRESETS,
+        "break_categories": database.BREAK_CATEGORIES,
+    })
+
+
+@app.route("/api/breaks/start", methods=["POST"])
+def start_engineer_break():
+    try:
+        data = request.get_json(silent=True) or {}
+        username = str(data.get("username") or "").strip().lower()
+        engineer_name = str(data.get("engineer_name") or "").strip()
+        category = str(data.get("category") or "Break").strip()
+        note = str(data.get("note") or "").strip()
+        source = str(data.get("source") or "app").strip()
+
+        if not username:
+            return jsonify({"error": "invalid_input", "message": "Username is required."}), 400
+
+        if not engineer_name:
+            if username == MASTER_ADMIN_USER:
+                engineer_name = "System Administrator"
+            else:
+                users = database.db_get_users()
+                matched = next((u for u in users if u["username"].lower() == username), None)
+                engineer_name = matched["name"] if matched else username
+
+        ONLINE_USERS[username] = get_local_now()
+        created, closed_prev = database.db_start_break(username, engineer_name, category, note=note, source=source)
+        return jsonify({
+            "success": True,
+            "status": "break",
+            "break_mode": True,
+            "active_break": created,
+            "closed_previous": closed_prev,
+            "message": f"{engineer_name} entered Break Mode ({created['category']})."
+        }), 200
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+
+@app.route("/api/breaks/back", methods=["POST"])
+def end_engineer_break():
+    try:
+        data = request.get_json(silent=True) or {}
+        username = str(data.get("username") or "").strip().lower()
+        if not username:
+            return jsonify({"error": "invalid_input", "message": "Username is required."}), 400
+
+        ONLINE_USERS[username] = get_local_now()
+        completed = database.db_end_break(username)
+        return jsonify({
+            "success": True,
+            "status": "online",
+            "break_mode": False,
+            "completed_break": completed,
+            "message": (
+                f"Break ended ({completed['category']}, {completed['elapsed_formatted']}). You are now Online."
+                if completed else "You are now Online."
+            )
+        }), 200
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+
+@app.route("/api/breaks/summary", methods=["GET"])
+def get_breaks_summary_route():
+    try:
+        date_str = request.args.get("date", "").strip() or None
+        return jsonify(database.db_get_breaks_summary(date_str)), 200
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+
+@app.route("/api/duty-status", methods=["GET"])
+def get_duty_status_route():
+    try:
+        active_username = request.args.get("username", "").strip().lower()
+        if active_username:
+            ONLINE_USERS[active_username] = get_local_now()
+        date_str = request.args.get("date", "").strip() or None
+        return jsonify(compute_duty_status_payload(date_str)), 200
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+
+@app.route("/api/tasks/quick-finish", methods=["POST"])
+def quick_finish_task():
+    try:
+        data = request.get_json(silent=True) or {}
+        owner_name = str(data.get("owner") or data.get("owner_name") or "").strip()
+        username = str(data.get("username") or "").strip()
+        task_id = str(data.get("task_id") or "").strip()
+
+        tasks = database.db_get_filtered_dashboard_tasks()
+        if task_id:
+            target = next((t for t in tasks if t.get("id") == task_id), None)
+            if not target:
+                return jsonify({"error": "not_found", "message": "Task not found."}), 404
+        else:
+            candidates = []
+            o_low = owner_name.lower()
+            u_low = username.lower()
+            for t in tasks:
+                if t.get("status") != "In Progress":
+                    continue
+                t_own = str(t.get("owner") or "").strip().lower()
+                if (o_low and t_own == o_low) or (u_low and t_own == u_low):
+                    candidates.append(t)
+
+            if not candidates:
+                return jsonify({"error": "not_found", "message": "No running In Progress task found."}), 404
+            if len(candidates) > 1:
+                return jsonify({
+                    "error": "multiple_active",
+                    "message": "Multiple active tasks found. Select a task to finish.",
+                    "active_tasks": candidates
+                }), 409
+            target = candidates[0]
+
+        now_str = get_local_now().strftime("%Y-%m-%d %H:%M")
+        target["status"] = "Completed"
+        if not target.get("start_time"):
+            target["start_time"] = now_str
+        target["end_time"] = now_str
+        target["duration"] = calculate_duration(target["start_time"], target["end_time"])
+        target["last_updated"] = now_str
+        database.db_update_task(target)
+        return jsonify({"success": True, "task": target}), 200
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+
 @app.route("/api/dashboard-state", methods=["GET"])
 def get_dashboard_state():
     try:
@@ -2090,28 +2504,35 @@ def get_dashboard_state():
             
         filtered_tasks = database.db_get_filtered_dashboard_tasks()
         users = database.db_get_users()
+        active_breaks = database.db_get_active_breaks()
         safe_users = []
         now = get_local_now()
         for u in users:
             u_name = u["username"].lower()
-            is_online = u_name in ONLINE_USERS and (now - ONLINE_USERS[u_name]).total_seconds() < ONLINE_TIMEOUT_SECONDS
+            active_break = active_breaks.get(u_name)
+            is_online = bool(active_break) or (u_name in ONLINE_USERS and (now - ONLINE_USERS[u_name]).total_seconds() < ONLINE_TIMEOUT_SECONDS)
             safe_users.append({
                 "username": u["username"],
                 "name": u["name"],
                 "created_at": u.get("created_at", ""),
                 "role": "admin" if u_name == MASTER_ADMIN_USER else "user",
                 "reports_access": u.get("reports_access", "false"),
-                "is_online": is_online
+                "is_online": is_online,
+                "in_break": bool(active_break),
+                "break_category": active_break["category"] if active_break else "",
+                "active_break": active_break
             })
             
         roster = database.db_get_roster()
         shifts = database.db_get_shifts()
+        duty_status = compute_duty_status_payload()
         
         return jsonify({
             "tasks": filtered_tasks,
             "users": safe_users,
             "roster": roster,
-            "shifts": shifts
+            "shifts": shifts,
+            "duty_status": duty_status
         })
     except Exception as e:
         print(f"Error loading dashboard state: {e}")

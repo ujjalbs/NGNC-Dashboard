@@ -41,6 +41,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let allRoster = [];
     let activeShifts = {};
     let allQuickLinks = [];
+    let latestDutyStatus = null;
+    let quickTaskPresets = [];
     let currentView = 'table';
     let selectedStatusFilter = 'ALL';
     let selectedScopeFilter = 'ALL';
@@ -2389,6 +2391,10 @@ document.addEventListener('DOMContentLoaded', () => {
             allUsers = data.users || [];
             allRoster = data.roster || [];
             activeShifts = data.shifts || {};
+            latestDutyStatus = data.duty_status || null;
+            if (latestDutyStatus && Array.isArray(latestDutyStatus.quick_task_presets)) {
+                quickTaskPresets = latestDutyStatus.quick_task_presets;
+            }
 
             // Dynamically update logged in user reports access status from polling data
             if (currentUser && allUsers.length > 0) {
@@ -2412,8 +2418,10 @@ document.addEventListener('DOMContentLoaded', () => {
             // Smart change detection to avoid costly DOM re-renders if state hasn't changed
             const stateFingerprint = JSON.stringify({
                 t: (data.tasks || []).map(x => `${x.id}:${x.status}:${x.last_updated}:${x.owner}`),
-                u: (data.users || []).map(x => `${x.username}:${x.is_online}:${x.reports_access}`),
-                rLen: (data.roster || []).length
+                u: (data.users || []).map(x => `${x.username}:${x.is_online}:${x.in_break}:${x.break_category}:${x.reports_access}`),
+                rLen: (data.roster || []).length,
+                bTotal: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_count : 0,
+                bSec: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_seconds : 0
             });
             const hasChanged = (window.__lastStateFingerprint !== stateFingerprint);
             window.__lastStateFingerprint = stateFingerprint;
@@ -2834,6 +2842,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Render On-Duty status panel
         renderEngineersStatus();
+        renderDutyAndBreakDashboard();
+        renderQuickTaskPresets();
 
         // Update workload chart
         if (currentUser) {
@@ -3228,6 +3238,8 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             const isOnline = userRecord ? !!userRecord.is_online : false;
+            const inBreak = userRecord ? !!userRecord.in_break : false;
+            const breakCat = userRecord && userRecord.break_category ? userRecord.break_category : 'Break';
 
             // Check if they have an active task in progress
             const activeTask = allTasks.find(t => 
@@ -3236,7 +3248,14 @@ document.addEventListener('DOMContentLoaded', () => {
             );
             const isBusy = !!activeTask;
 
-            if (isBusy) {
+            if (inBreak) {
+                listToRender.push({
+                    name: `${displayName} (${breakCat})`,
+                    color: '#fb923c', // Orange (Break Mode)
+                    statusClass: 'break',
+                    tooltip: `${displayName} is in Break Mode: ${breakCat}`
+                });
+            } else if (isBusy) {
                 listToRender.push({
                     name: displayName,
                     color: '#ef4444', // Red (Busy)
@@ -5312,6 +5331,191 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (projectWorkStatusFilter) {
         projectWorkStatusFilter.addEventListener('change', renderProjectWorkTable);
+    }
+
+    // --- Quick Task Presets, Break Mode & Duty Dashboard ---
+    function renderQuickTaskPresets() {
+        const container = document.getElementById('quickPresetsContainer');
+        if (!container || container.dataset.initialized === '1') return;
+        const presets = quickTaskPresets.length ? quickTaskPresets : [
+            { label: 'Ticket Follow-up', description: 'Ticket follow-up and customer update' },
+            { label: 'Link Down Check', description: 'Link down troubleshooting and RFO check' },
+            { label: 'OLT / ONU T-Shoot', description: 'OLT / ONU optical & MAC troubleshooting' },
+            { label: 'BGP / Routing', description: 'BGP peering / routing verification' },
+            { label: 'Customer Support', description: 'Customer technical support & call handling' },
+            { label: 'CR Implementation', description: 'CR / network configuration implementation' },
+            { label: 'Monitoring', description: 'NOC real-time link & alarm monitoring' },
+            { label: 'Meeting', description: 'Team / operational coordination meeting' }
+        ];
+        container.innerHTML = '';
+        presets.forEach(p => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'quick-preset-chip';
+            btn.textContent = p.label;
+            btn.title = p.description;
+            btn.addEventListener('click', () => {
+                if (!taskDescriptionInput) return;
+                taskDescriptionInput.value = p.description;
+                const autoStart = document.getElementById('quickPresetAutoStart');
+                if (autoStart && autoStart.checked && btnStart) {
+                    btnStart.click();
+                } else {
+                    taskDescriptionInput.focus();
+                }
+            });
+            container.appendChild(btn);
+        });
+        container.dataset.initialized = '1';
+    }
+
+    function updateMyBreakBarUI() {
+        const badge = document.getElementById('myLiveStatusBadge');
+        const textEl = document.getElementById('myLiveStatusText');
+        const backBtn = document.getElementById('btnBreakBack');
+        const catBtns = document.querySelectorAll('.btn-break-cat');
+        if (!badge || !textEl || !currentUser) return;
+
+        const meUser = allUsers.find(u => u.username.toLowerCase() === currentUser.username.toLowerCase());
+        const inBreak = !!(meUser && meUser.in_break);
+        const breakCat = (meUser && meUser.break_category) || '';
+        const activeBreak = meUser && meUser.active_break ? meUser.active_break : null;
+        const myBusy = allTasks.some(t => t.owner.toLowerCase() === currentUser.name.toLowerCase() && t.status === 'In Progress');
+
+        badge.classList.remove('status-online', 'status-busy', 'status-break');
+        catBtns.forEach(b => {
+            b.classList.toggle('active', inBreak && b.dataset.breakCat === breakCat);
+        });
+
+        if (inBreak) {
+            badge.classList.add('status-break');
+            const elapsed = activeBreak && activeBreak.elapsed_formatted ? ` (${activeBreak.elapsed_formatted})` : '';
+            textEl.textContent = `Break Mode — ${breakCat}${elapsed}`;
+            if (backBtn) backBtn.disabled = false;
+        } else if (myBusy) {
+            badge.classList.add('status-busy');
+            textEl.textContent = 'Online (Busy in Task)';
+            if (backBtn) backBtn.disabled = true;
+        } else {
+            badge.classList.add('status-online');
+            textEl.textContent = 'Online (Available)';
+            if (backBtn) backBtn.disabled = true;
+        }
+    }
+
+    function renderDutyAndBreakDashboard() {
+        updateMyBreakBarUI();
+        if (!latestDutyStatus) return;
+
+        const sum = latestDutyStatus.summary || {};
+        const elTotal = document.getElementById('dutyCountTotal');
+        const elAvail = document.getElementById('dutyCountAvailable');
+        const elBusy = document.getElementById('dutyCountBusy');
+        const elBreak = document.getElementById('dutyCountBreak');
+        const noticeEl = document.getElementById('dutyRosterNotice');
+        if (elTotal) elTotal.textContent = sum.on_duty_count || 0;
+        if (elAvail) elAvail.textContent = sum.available_count || 0;
+        if (elBusy) elBusy.textContent = sum.busy_count || 0;
+        if (elBreak) elBreak.textContent = sum.break_count || 0;
+        if (noticeEl) {
+            noticeEl.textContent = latestDutyStatus.has_roster_today
+                ? `Roster Active (${latestDutyStatus.date})`
+                : `Active Online View (${latestDutyStatus.date})`;
+        }
+
+        const listEl = document.getElementById('dutyEngineersBreakdown');
+        if (listEl) {
+            const engs = latestDutyStatus.engineers || [];
+            if (engs.length === 0) {
+                listEl.innerHTML = '<div style="color: var(--text-muted); font-size: 0.8rem; padding: 0.75rem;">No engineers currently on duty or online.</div>';
+            } else {
+                listEl.innerHTML = engs.map(e => {
+                    let detail = 'Ready to engage any task';
+                    if (e.state === 'break' && e.active_break) {
+                        detail = `${escapeHtml(e.active_break.category)} (${escapeHtml(e.active_break.elapsed_formatted || '0s')})`;
+                    } else if (e.state === 'busy' && e.active_tasks && e.active_tasks.length > 0) {
+                        detail = e.active_tasks.map(t => `${escapeHtml(t.id)}: ${escapeHtml(t.description)}`).join(' | ');
+                    } else if (e.state === 'offline') {
+                        detail = e.shift_name ? `Shift: ${escapeHtml(e.shift_name)} (${escapeHtml(e.shift_start)}-${escapeHtml(e.shift_end)})` : 'Scheduled offline';
+                    }
+                    return `
+                        <div class="duty-eng-row">
+                            <div style="min-width: 0; flex: 1;">
+                                <div style="font-weight: 700; color: var(--text-main);">${escapeHtml(e.name)}</div>
+                                <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px; word-break: break-word;">${detail}</div>
+                            </div>
+                            <span class="duty-eng-pill ${escapeHtml(e.state)}">${escapeHtml(e.state_label)}</span>
+                        </div>
+                    `;
+                }).join('');
+            }
+        }
+
+        const grandEl = document.getElementById('dutyBreakGrandTotal');
+        const totals = latestDutyStatus.break_totals_today || {};
+        if (grandEl) {
+            grandEl.textContent = `${totals.total_count || 0} breaks · ${totals.total_minutes || 0}m (${totals.total_hours || 0}h)`;
+        }
+
+        const catsEl = document.getElementById('dutyBreakCategoriesGrid');
+        if (catsEl) {
+            const cats = latestDutyStatus.break_categories_today || [];
+            catsEl.innerHTML = cats.map(c => `
+                <div class="duty-break-cat-box">
+                    <div class="duty-break-cat-name">${escapeHtml(c.category)}</div>
+                    <div class="duty-break-cat-meta">
+                        ${c.count} break${c.count === 1 ? '' : 's'} · <strong>${escapeHtml(c.formatted)}</strong> (${c.total_minutes}m / ${c.total_hours}h)
+                    </div>
+                </div>
+            `).join('');
+        }
+    }
+
+    document.querySelectorAll('.btn-break-cat').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            if (!currentUser) return;
+            const category = btn.dataset.breakCat || 'Break';
+            try {
+                const res = await fetch(`${API_BASE}/breaks/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        username: currentUser.username,
+                        engineer_name: currentUser.name,
+                        category,
+                        source: 'web'
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.message || 'Failed to enter break mode');
+                showToast(data.message, 'info');
+                window.__lastStateFingerprint = '';
+                fetchTasks();
+            } catch (err) {
+                showToast(`Break error: ${err.message}`, 'error');
+            }
+        });
+    });
+
+    const btnBreakBack = document.getElementById('btnBreakBack');
+    if (btnBreakBack) {
+        btnBreakBack.addEventListener('click', async () => {
+            if (!currentUser) return;
+            try {
+                const res = await fetch(`${API_BASE}/breaks/back`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: currentUser.username })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.message || 'Failed to return online');
+                showToast(data.message, 'success');
+                window.__lastStateFingerprint = '';
+                fetchTasks();
+            } catch (err) {
+                showToast(`Back error: ${err.message}`, 'error');
+            }
+        });
     }
 
     // --- Run Auth Setup on Boot ---

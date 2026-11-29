@@ -156,8 +156,15 @@
                     
                     <!-- Left: Task detail window -->
                     <div class="control-left">
-                        <label for="taskDescription" class="panel-label">Task detail window</label>
-                        <textarea id="taskDescription" placeholder="Write task description/details here..." required></textarea>
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                            <label for="taskDescription" class="panel-label" style="margin: 0;">Task detail window</label>
+                            <label style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.76rem; color: var(--text-muted); cursor: pointer;">
+                                <input type="checkbox" id="quickPresetAutoStart" style="accent-color: #10b981;">
+                                1-Click Auto-Start Preset
+                            </label>
+                        </div>
+                        <div id="quickPresetsContainer" class="quick-presets-bar"></div>
+                        <textarea id="taskDescription" placeholder="Write task description/details here or tap a preset above..." required></textarea>
                     </div>
                     
                     <!-- Right: Owner selection, Time display, Start & Finish actions -->
@@ -198,6 +205,29 @@
                             </button>
                         </div>
                         
+                    </div>
+                </section>
+
+                <!-- Quick Break Mode & Back Bar -->
+                <section id="breakControlBar" class="break-control-bar">
+                    <div class="break-status-wrap">
+                        <span class="panel-label" style="margin: 0;">My Status:</span>
+                        <span id="myLiveStatusBadge" class="my-live-status-badge status-online">
+                            <span class="status-dot-sm"></span>
+                            <span id="myLiveStatusText">Online (Available)</span>
+                        </span>
+                    </div>
+                    <div class="break-buttons-wrap">
+                        <button type="button" class="btn-break-cat" data-break-cat="Break">Break</button>
+                        <button type="button" class="btn-break-cat" data-break-cat="Lunch Break">Lunch Break</button>
+                        <button type="button" class="btn-break-cat" data-break-cat="Evening Break">Evening Break</button>
+                        <button type="button" class="btn-break-cat" data-break-cat="Dinner Break">Dinner Break</button>
+                        <button type="button" class="btn-break-cat" data-break-cat="Refreshment Break">Refreshment Break</button>
+                        <button type="button" class="btn-break-cat" data-break-cat="Prayer Break">Prayer Break</button>
+                        <button type="button" id="btnBreakBack" class="btn-break-back" disabled>
+                            <i data-lucide="rotate-ccw" style="width: 15px; height: 15px;"></i>
+                            Back (Online)
+                        </button>
                     </div>
                 </section>
 
@@ -305,6 +335,45 @@
                         </div>
                     </aside>
                 </div>
+
+                <!-- Overall Duty & Daily Break Analytics Panel -->
+                <section id="dutyAnalyticsSection" class="duty-analytics-card">
+                    <div class="duty-analytics-header">
+                        <h3><i data-lucide="activity" style="width: 18px; height: 18px; color: #38bdf8;"></i> Overall Team Duty &amp; Break Status</h3>
+                        <span id="dutyRosterNotice" class="duty-roster-notice">Live Sync</span>
+                    </div>
+                    <div class="duty-kpi-strip">
+                        <div class="duty-kpi-item kpi-duty">
+                            <span class="duty-kpi-label">On Duty Now</span>
+                            <span id="dutyCountTotal" class="duty-kpi-val">0</span>
+                        </div>
+                        <div class="duty-kpi-item kpi-available">
+                            <span class="duty-kpi-label">Available</span>
+                            <span id="dutyCountAvailable" class="duty-kpi-val">0</span>
+                        </div>
+                        <div class="duty-kpi-item kpi-busy">
+                            <span class="duty-kpi-label">Busy (In Task)</span>
+                            <span id="dutyCountBusy" class="duty-kpi-val">0</span>
+                        </div>
+                        <div class="duty-kpi-item kpi-break">
+                            <span class="duty-kpi-label">Break Mode</span>
+                            <span id="dutyCountBreak" class="duty-kpi-val">0</span>
+                        </div>
+                    </div>
+                    <div class="duty-analytics-grid">
+                        <div class="duty-subpanel">
+                            <h4>Engineer Engagement &amp; Active Tasks</h4>
+                            <div id="dutyEngineersBreakdown" class="duty-list-scroll"></div>
+                        </div>
+                        <div class="duty-subpanel">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
+                                <h4 style="margin: 0;">Today's Category-Wise Break Summary</h4>
+                                <span id="dutyBreakGrandTotal" class="duty-break-grand-total">0 breaks · 0s</span>
+                            </div>
+                            <div id="dutyBreakCategoriesGrid" class="duty-break-cats-grid"></div>
+                        </div>
+                    </div>
+                </section>
 
                 <!-- Grid Layout (Hidden by default) -->
                 <div id="tasksGrid" class="tasks-grid-layout hidden" style="margin-top: 1.5rem;">

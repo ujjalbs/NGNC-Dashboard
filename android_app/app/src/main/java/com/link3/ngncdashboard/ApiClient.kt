@@ -1,0 +1,382 @@
+package com.link3.ngncdashboard
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+data class UserSession(
+    val username: String,
+    val name: String,
+    val role: String,
+    val breakMode: Boolean,
+    val activeBreak: ActiveBreak?
+)
+
+data class ActiveBreak(
+    val id: Int,
+    val category: String,
+    val startTime: String,
+    val elapsedSeconds: Int,
+    val elapsedFormatted: String
+)
+
+data class TaskItem(
+    val id: String,
+    val description: String,
+    val owner: String,
+    val startTime: String,
+    val status: String,
+    val duration: String
+)
+
+data class EngineerDutyItem(
+    val username: String,
+    val name: String,
+    val shiftCode: String,
+    val shiftStart: String,
+    val shiftEnd: String,
+    val state: String,
+    val stateLabel: String,
+    val activeBreak: ActiveBreak?,
+    val activeTasks: List<TaskItem>
+)
+
+data class BreakCategoryStat(
+    val category: String,
+    val count: Int,
+    val totalMinutes: Double,
+    val totalHours: Double,
+    val formatted: String,
+    val activeNowCount: Int
+)
+
+data class EngineerBreakStat(
+    val engineerName: String,
+    val totalCount: Int,
+    val totalMinutes: Double,
+    val totalHours: Double,
+    val formatted: String
+)
+
+data class DutyStatusSnapshot(
+    val date: String,
+    val hasRosterToday: Boolean,
+    val onDutyCount: Int,
+    val availableCount: Int,
+    val busyCount: Int,
+    val breakCount: Int,
+    val engineers: List<EngineerDutyItem>,
+    val breakCategoriesToday: List<BreakCategoryStat>,
+    val breakTotalCount: Int,
+    val breakTotalMinutes: Double,
+    val breakTotalHours: Double,
+    val breakTotalFormatted: String,
+    val breakByEngineerToday: List<EngineerBreakStat>
+)
+
+data class BreakActionResult(
+    val success: Boolean,
+    val breakMode: Boolean,
+    val activeBreak: ActiveBreak?,
+    val message: String
+)
+
+class ApiClient(initialBaseUrl: String) {
+    @Volatile
+    var baseUrl: String = initialBaseUrl.trim().trimEnd('/')
+
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .build()
+
+    private fun url(path: String): String = "${baseUrl.trim().trimEnd('/')}$path"
+
+    private fun parseActiveBreak(obj: JSONObject?): ActiveBreak? {
+        if (obj == null) return null
+        return ActiveBreak(
+            id = obj.optInt("id", 0),
+            category = obj.optString("category", "Break"),
+            startTime = obj.optString("start_time", ""),
+            elapsedSeconds = obj.optInt("elapsed_seconds", 0),
+            elapsedFormatted = obj.optString("elapsed_formatted", "0s")
+        )
+    }
+
+    suspend fun login(username: String, password: String): UserSession = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("username", username.trim())
+            put("password", password)
+        }.toString().toRequestBody(jsonMedia)
+
+        val req = Request.Builder().url(url("/api/auth/login")).post(body).build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string() ?: "{}"
+            val json = JSONObject(raw)
+            if (!resp.isSuccessful || !json.optBoolean("success", false)) {
+                throw RuntimeException(json.optString("message", "Login failed (${resp.code})"))
+            }
+            val u = json.getJSONObject("user")
+            UserSession(
+                username = u.getString("username"),
+                name = u.getString("name"),
+                role = u.optString("role", "user"),
+                breakMode = u.optBoolean("break_mode", false),
+                activeBreak = parseActiveBreak(u.optJSONObject("active_break"))
+            )
+        }
+    }
+
+    suspend fun logout(username: String) = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("username", username).toString().toRequestBody(jsonMedia)
+            val req = Request.Builder().url(url("/api/auth/logout")).post(body).build()
+            client.newCall(req).execute().close()
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun heartbeat(username: String): ActiveBreak? = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("username", username).toString().toRequestBody(jsonMedia)
+        val req = Request.Builder().url(url("/api/heartbeat")).post(body).build()
+        client.newCall(req).execute().use { resp ->
+            val json = JSONObject(resp.body?.string() ?: "{}")
+            parseActiveBreak(json.optJSONObject("active_break"))
+        }
+    }
+
+    suspend fun getDutyStatus(username: String): DutyStatusSnapshot = withContext(Dispatchers.IO) {
+        val enc = URLEncoder.encode(username, "UTF-8")
+        val req = Request.Builder().url(url("/api/duty-status?username=$enc")).get().build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string() ?: "{}"
+            if (!resp.isSuccessful) {
+                throw RuntimeException("Status error (${resp.code})")
+            }
+            val json = JSONObject(raw)
+            val sum = json.getJSONObject("summary")
+
+            val engs = mutableListOf<EngineerDutyItem>()
+            val engArr = json.optJSONArray("engineers") ?: JSONArray()
+            for (i in 0 until engArr.length()) {
+                val e = engArr.getJSONObject(i)
+                val tasks = mutableListOf<TaskItem>()
+                val tArr = e.optJSONArray("active_tasks") ?: JSONArray()
+                for (j in 0 until tArr.length()) {
+                    val t = tArr.getJSONObject(j)
+                    tasks.add(
+                        TaskItem(
+                            id = t.optString("id", ""),
+                            description = t.optString("description", ""),
+                            owner = e.optString("name", ""),
+                            startTime = t.optString("start_time", ""),
+                            status = "In Progress",
+                            duration = t.optString("elapsed_formatted", "")
+                        )
+                    )
+                }
+                engs.add(
+                    EngineerDutyItem(
+                        username = e.optString("username", ""),
+                        name = e.optString("name", ""),
+                        shiftCode = e.optString("shift_code", ""),
+                        shiftStart = e.optString("shift_start", ""),
+                        shiftEnd = e.optString("shift_end", ""),
+                        state = e.optString("state", "offline"),
+                        stateLabel = e.optString("state_label", "Offline"),
+                        activeBreak = parseActiveBreak(e.optJSONObject("active_break")),
+                        activeTasks = tasks
+                    )
+                )
+            }
+
+            val cats = mutableListOf<BreakCategoryStat>()
+            val catArr = json.optJSONArray("break_categories_today") ?: JSONArray()
+            for (i in 0 until catArr.length()) {
+                val c = catArr.getJSONObject(i)
+                cats.add(
+                    BreakCategoryStat(
+                        category = c.optString("category", ""),
+                        count = c.optInt("count", 0),
+                        totalMinutes = c.optDouble("total_minutes", 0.0),
+                        totalHours = c.optDouble("total_hours", 0.0),
+                        formatted = c.optString("formatted", "0s"),
+                        activeNowCount = c.optInt("active_now_count", 0)
+                    )
+                )
+            }
+
+            val byEng = mutableListOf<EngineerBreakStat>()
+            val byArr = json.optJSONArray("break_by_engineer_today") ?: JSONArray()
+            for (i in 0 until byArr.length()) {
+                val b = byArr.getJSONObject(i)
+                byEng.add(
+                    EngineerBreakStat(
+                        engineerName = b.optString("engineer_name", ""),
+                        totalCount = b.optInt("total_count", 0),
+                        totalMinutes = b.optDouble("total_minutes", 0.0),
+                        totalHours = b.optDouble("total_hours", 0.0),
+                        formatted = b.optString("formatted", "0s")
+                    )
+                )
+            }
+
+            val totals = json.optJSONObject("break_totals_today") ?: JSONObject()
+            DutyStatusSnapshot(
+                date = json.optString("date", ""),
+                hasRosterToday = json.optBoolean("has_roster_today", false),
+                onDutyCount = sum.optInt("on_duty_count", 0),
+                availableCount = sum.optInt("available_count", 0),
+                busyCount = sum.optInt("busy_count", 0),
+                breakCount = sum.optInt("break_count", 0),
+                engineers = engs,
+                breakCategoriesToday = cats,
+                breakTotalCount = totals.optInt("total_count", 0),
+                breakTotalMinutes = totals.optDouble("total_minutes", 0.0),
+                breakTotalHours = totals.optDouble("total_hours", 0.0),
+                breakTotalFormatted = totals.optString("formatted", "0s"),
+                breakByEngineerToday = byEng
+            )
+        }
+    }
+
+    suspend fun getMyActiveTasks(ownerName: String): List<TaskItem> = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/tasks")).get().build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext emptyList()
+            val arr = JSONArray(resp.body?.string() ?: "[]")
+            val out = mutableListOf<TaskItem>()
+            val low = ownerName.trim().lowercase()
+            for (i in 0 until arr.length()) {
+                val t = arr.getJSONObject(i)
+                if (t.optString("status") == "In Progress" &&
+                    t.optString("owner", "").trim().lowercase() == low
+                ) {
+                    out.add(
+                        TaskItem(
+                            id = t.optString("id", ""),
+                            description = t.optString("description", ""),
+                            owner = t.optString("owner", ""),
+                            startTime = t.optString("start_time", ""),
+                            status = t.optString("status", ""),
+                            duration = t.optString("duration", "")
+                        )
+                    )
+                }
+            }
+            out
+        }
+    }
+
+    suspend fun createTask(description: String, owner: String, status: String): TaskItem =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().apply {
+                put("description", description)
+                put("owner", owner)
+                put("status", status)
+                if (status == "Pending") put("pending_reason", "Pending dependency")
+            }.toString().toRequestBody(jsonMedia)
+            val req = Request.Builder().url(url("/api/tasks")).post(payload).build()
+            client.newCall(req).execute().use { resp ->
+                val json = JSONObject(resp.body?.string() ?: "{}")
+                if (!resp.isSuccessful) {
+                    throw RuntimeException(json.optString("message", "Task creation failed"))
+                }
+                TaskItem(
+                    id = json.optString("id", ""),
+                    description = json.optString("description", ""),
+                    owner = json.optString("owner", ""),
+                    startTime = json.optString("start_time", ""),
+                    status = json.optString("status", status),
+                    duration = json.optString("duration", "")
+                )
+            }
+        }
+
+    suspend fun completeTask(taskId: String): TaskItem = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("status", "Completed").toString().toRequestBody(jsonMedia)
+        val req = Request.Builder().url(url("/api/tasks/$taskId")).put(payload).build()
+        client.newCall(req).execute().use { resp ->
+            val json = JSONObject(resp.body?.string() ?: "{}")
+            if (!resp.isSuccessful) {
+                throw RuntimeException(json.optString("message", "Failed to finish task"))
+            }
+            TaskItem(
+                id = json.optString("id", taskId),
+                description = json.optString("description", ""),
+                owner = json.optString("owner", ""),
+                startTime = json.optString("start_time", ""),
+                status = json.optString("status", "Completed"),
+                duration = json.optString("duration", "")
+            )
+        }
+    }
+
+    suspend fun quickFinish(username: String, ownerName: String): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("username", username)
+            put("owner", ownerName)
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder().url(url("/api/tasks/quick-finish")).post(payload).build()
+        client.newCall(req).execute().use { resp ->
+            val json = JSONObject(resp.body?.string() ?: "{}")
+            if (resp.code == 409) {
+                throw RuntimeException("Multiple active tasks running — tap Finish on the task below.")
+            }
+            if (!resp.isSuccessful) {
+                throw RuntimeException(json.optString("message", "No active task to finish."))
+            }
+            val t = json.getJSONObject("task")
+            "Finished ${t.optString("id")} (${t.optString("duration", "-")})"
+        }
+    }
+
+    suspend fun startBreak(username: String, engineerName: String, category: String): BreakActionResult =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().apply {
+                put("username", username)
+                put("engineer_name", engineerName)
+                put("category", category)
+                put("source", "android")
+            }.toString().toRequestBody(jsonMedia)
+            val req = Request.Builder().url(url("/api/breaks/start")).post(payload).build()
+            client.newCall(req).execute().use { resp ->
+                val json = JSONObject(resp.body?.string() ?: "{}")
+                if (!resp.isSuccessful || !json.optBoolean("success", false)) {
+                    throw RuntimeException(json.optString("message", "Failed to start break"))
+                }
+                BreakActionResult(
+                    success = true,
+                    breakMode = true,
+                    activeBreak = parseActiveBreak(json.optJSONObject("active_break")),
+                    message = json.optString("message", "Break Mode started")
+                )
+            }
+        }
+
+    suspend fun endBreakBack(username: String): BreakActionResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("username", username).toString().toRequestBody(jsonMedia)
+        val req = Request.Builder().url(url("/api/breaks/back")).post(payload).build()
+        client.newCall(req).execute().use { resp ->
+            val json = JSONObject(resp.body?.string() ?: "{}")
+            if (!resp.isSuccessful || !json.optBoolean("success", false)) {
+                throw RuntimeException(json.optString("message", "Failed to return online"))
+            }
+            BreakActionResult(
+                success = true,
+                breakMode = false,
+                activeBreak = null,
+                message = json.optString("message", "Back Online")
+            )
+        }
+    }
+}

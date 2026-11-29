@@ -128,6 +128,22 @@ def init_db():
             last_updated TEXT,
             updates_json TEXT DEFAULT '[]'
         );
+
+        CREATE TABLE IF NOT EXISTS engineer_breaks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            engineer_name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            start_time TEXT NOT NULL,
+            end_time TEXT DEFAULT '',
+            duration_seconds INTEGER DEFAULT 0,
+            date_str TEXT NOT NULL,
+            status TEXT DEFAULT 'Active',
+            source TEXT DEFAULT 'app',
+            note TEXT DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_breaks_date ON engineer_breaks(date_str);
+        CREATE INDEX IF NOT EXISTS idx_breaks_user_status ON engineer_breaks(username, status);
         """)
     conn.close()
 
@@ -1341,6 +1357,319 @@ def db_delete_project(project_id):
     if deleted:
         schedule_excel_sync()
     return deleted
+
+
+# --- Engineer Break Mode & Duty Analytics ---
+
+BREAK_CATEGORIES = [
+    "Break",
+    "Lunch Break",
+    "Evening Break",
+    "Dinner Break",
+    "Refreshment Break",
+    "Prayer Break",
+]
+
+_BREAK_CATEGORY_ALIASES = {
+    "break": "Break",
+    "general break": "Break",
+    "short break": "Break",
+    "lunch": "Lunch Break",
+    "lunch break": "Lunch Break",
+    "lunch-break": "Lunch Break",
+    "evening": "Evening Break",
+    "evening break": "Evening Break",
+    "evening-break": "Evening Break",
+    "dinner": "Dinner Break",
+    "dinner break": "Dinner Break",
+    "dinner-break": "Dinner Break",
+    "refreshment": "Refreshment Break",
+    "refreshment break": "Refreshment Break",
+    "refreshment-break": "Refreshment Break",
+    "tea break": "Refreshment Break",
+    "prayer": "Prayer Break",
+    "prayer break": "Prayer Break",
+    "prayer-break": "Prayer Break",
+    "namaz": "Prayer Break",
+    "namaz break": "Prayer Break",
+}
+
+
+def normalize_break_category(category):
+    raw = str(category or "Break").strip()
+    key = raw.lower().replace("_", " ").replace("-", " ")
+    key = " ".join(key.split())
+    if key in _BREAK_CATEGORY_ALIASES:
+        return _BREAK_CATEGORY_ALIASES[key]
+    for canonical in BREAK_CATEGORIES:
+        if canonical.lower() == key:
+            return canonical
+    return "Break" if not raw else raw
+
+
+def format_duration_seconds(seconds):
+    total_sec = max(0, int(seconds or 0))
+    hours, rem = divmod(total_sec, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours}h {minutes}m"
+    if minutes > 0:
+        return f"{minutes}m {secs}s" if secs > 0 and minutes < 10 else f"{minutes}m"
+    return f"{secs}s"
+
+
+def _parse_local_dt(dt_str):
+    if not dt_str:
+        return None
+    tz_bd = datetime.timezone(datetime.timedelta(hours=6))
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            dt = datetime.datetime.strptime(str(dt_str).strip(), fmt)
+            return dt.replace(tzinfo=tz_bd)
+        except ValueError:
+            continue
+    return None
+
+
+def _ensure_breaks_table(conn):
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS engineer_breaks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL,
+        engineer_name TEXT NOT NULL,
+        category TEXT NOT NULL,
+        start_time TEXT NOT NULL,
+        end_time TEXT DEFAULT '',
+        duration_seconds INTEGER DEFAULT 0,
+        date_str TEXT NOT NULL,
+        status TEXT DEFAULT 'Active',
+        source TEXT DEFAULT 'app',
+        note TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_breaks_date ON engineer_breaks(date_str);
+    CREATE INDEX IF NOT EXISTS idx_breaks_user_status ON engineer_breaks(username, status);
+    """)
+
+
+def _enrich_break_row(row_dict, now_dt=None):
+    if now_dt is None:
+        now_dt = get_local_now()
+    item = dict(row_dict)
+    if item.get("status") == "Active":
+        start_dt = _parse_local_dt(item.get("start_time"))
+        elapsed = max(0, int((now_dt - start_dt).total_seconds())) if start_dt else 0
+        item["elapsed_seconds"] = elapsed
+        item["duration_seconds"] = elapsed
+        item["elapsed_formatted"] = format_duration_seconds(elapsed)
+    else:
+        dur = int(item.get("duration_seconds") or 0)
+        item["elapsed_seconds"] = dur
+        item["elapsed_formatted"] = format_duration_seconds(dur)
+    return item
+
+
+def _close_active_breaks_for_conn(conn, username_lower, now_dt):
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT * FROM engineer_breaks WHERE LOWER(username) = ? AND status = 'Active' ORDER BY id DESC",
+        (username_lower,)
+    )
+    active_rows = [dict(r) for r in cur.fetchall()]
+    closed = []
+    for row in active_rows:
+        start_dt = _parse_local_dt(row.get("start_time"))
+        dur_sec = max(0, int((now_dt - start_dt).total_seconds())) if start_dt else 0
+        conn.execute(
+            "UPDATE engineer_breaks SET end_time = ?, duration_seconds = ?, status = 'Completed' WHERE id = ?",
+            (now_str, dur_sec, row["id"])
+        )
+        row["end_time"] = now_str
+        row["duration_seconds"] = dur_sec
+        row["status"] = "Completed"
+        closed.append(_enrich_break_row(row, now_dt))
+    return closed
+
+
+def db_start_break(username, engineer_name, category, note="", source="app"):
+    u_lower = str(username or "").strip().lower()
+    eng_name = str(engineer_name or username or "").strip()
+    cat = normalize_break_category(category)
+    now_dt = get_local_now()
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    date_str = now_dt.strftime("%Y-%m-%d")
+
+    conn = get_db()
+    try:
+        with conn:
+            _ensure_breaks_table(conn)
+            closed_prev = _close_active_breaks_for_conn(conn, u_lower, now_dt)
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO engineer_breaks
+                (username, engineer_name, category, start_time, end_time, duration_seconds, date_str, status, source, note)
+                VALUES (?, ?, ?, ?, '', 0, ?, 'Active', ?, ?)
+                """,
+                (u_lower, eng_name, cat, now_str, date_str, str(source or "app").strip(), str(note or "").strip())
+            )
+            new_id = cur.lastrowid
+            cur.execute("SELECT * FROM engineer_breaks WHERE id = ?", (new_id,))
+            created = _enrich_break_row(dict(cur.fetchone()), now_dt)
+    finally:
+        conn.close()
+    return created, closed_prev
+
+
+def db_end_break(username):
+    u_lower = str(username or "").strip().lower()
+    now_dt = get_local_now()
+    conn = get_db()
+    try:
+        with conn:
+            _ensure_breaks_table(conn)
+            closed = _close_active_breaks_for_conn(conn, u_lower, now_dt)
+    finally:
+        conn.close()
+    return closed[0] if closed else None
+
+
+def db_get_active_breaks():
+    now_dt = get_local_now()
+    conn = get_db()
+    result = {}
+    try:
+        _ensure_breaks_table(conn)
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM engineer_breaks WHERE status = 'Active' ORDER BY id DESC")
+        for r in cur.fetchall():
+            row = _enrich_break_row(dict(r), now_dt)
+            u_lower = row["username"].lower()
+            if u_lower not in result:
+                result[u_lower] = row
+    finally:
+        conn.close()
+    return result
+
+
+def db_get_user_active_break(username):
+    u_lower = str(username or "").strip().lower()
+    if not u_lower:
+        return None
+    return db_get_active_breaks().get(u_lower)
+
+
+def db_get_breaks_summary(date_str=None):
+    now_dt = get_local_now()
+    target_date = (date_str or "").strip() or now_dt.strftime("%Y-%m-%d")
+    conn = get_db()
+    try:
+        _ensure_breaks_table(conn)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT * FROM engineer_breaks WHERE date_str = ? ORDER BY id DESC",
+            (target_date,)
+        )
+        rows = [_enrich_break_row(dict(r), now_dt) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+    cat_map = {}
+    for cat in BREAK_CATEGORIES:
+        cat_map[cat] = {
+            "category": cat,
+            "count": 0,
+            "total_seconds": 0,
+            "total_minutes": 0.0,
+            "total_hours": 0.0,
+            "formatted": "0s",
+            "active_now_count": 0,
+        }
+
+    eng_map = {}
+    total_count = 0
+    total_seconds = 0
+
+    for item in rows:
+        cat = normalize_break_category(item.get("category"))
+        if cat not in cat_map:
+            cat_map[cat] = {
+                "category": cat,
+                "count": 0,
+                "total_seconds": 0,
+                "total_minutes": 0.0,
+                "total_hours": 0.0,
+                "formatted": "0s",
+                "active_now_count": 0,
+            }
+        sec = int(item.get("duration_seconds") or 0)
+        cat_map[cat]["count"] += 1
+        cat_map[cat]["total_seconds"] += sec
+        if item.get("status") == "Active":
+            cat_map[cat]["active_now_count"] += 1
+
+        total_count += 1
+        total_seconds += sec
+
+        u_lower = item["username"].lower()
+        if u_lower not in eng_map:
+            eng_map[u_lower] = {
+                "username": u_lower,
+                "engineer_name": item["engineer_name"],
+                "total_count": 0,
+                "total_seconds": 0,
+                "total_minutes": 0.0,
+                "total_hours": 0.0,
+                "formatted": "0s",
+                "active_break": None,
+                "categories": {c: {"count": 0, "total_seconds": 0, "total_minutes": 0.0, "formatted": "0s"} for c in BREAK_CATEGORIES},
+            }
+        eng = eng_map[u_lower]
+        eng["total_count"] += 1
+        eng["total_seconds"] += sec
+        if item.get("status") == "Active" and eng["active_break"] is None:
+            eng["active_break"] = item
+        if cat not in eng["categories"]:
+            eng["categories"][cat] = {"count": 0, "total_seconds": 0, "total_minutes": 0.0, "formatted": "0s"}
+        eng["categories"][cat]["count"] += 1
+        eng["categories"][cat]["total_seconds"] += sec
+
+    categories_list = []
+    for cat in list(cat_map.keys()):
+        entry = cat_map[cat]
+        s = entry["total_seconds"]
+        entry["total_minutes"] = round(s / 60.0, 1)
+        entry["total_hours"] = round(s / 3600.0, 2)
+        entry["formatted"] = format_duration_seconds(s)
+        categories_list.append(entry)
+
+    by_engineer = []
+    for eng in eng_map.values():
+        s = eng["total_seconds"]
+        eng["total_minutes"] = round(s / 60.0, 1)
+        eng["total_hours"] = round(s / 3600.0, 2)
+        eng["formatted"] = format_duration_seconds(s)
+        for c_entry in eng["categories"].values():
+            cs = c_entry["total_seconds"]
+            c_entry["total_minutes"] = round(cs / 60.0, 1)
+            c_entry["formatted"] = format_duration_seconds(cs)
+        by_engineer.append(eng)
+    by_engineer.sort(key=lambda x: (-x["total_seconds"], x["engineer_name"].lower()))
+
+    return {
+        "date": target_date,
+        "categories": categories_list,
+        "totals": {
+            "total_count": total_count,
+            "total_seconds": total_seconds,
+            "total_minutes": round(total_seconds / 60.0, 1),
+            "total_hours": round(total_seconds / 3600.0, 2),
+            "formatted": format_duration_seconds(total_seconds),
+        },
+        "by_engineer": by_engineer,
+        "recent_breaks": rows,
+    }
+
 
 
 
