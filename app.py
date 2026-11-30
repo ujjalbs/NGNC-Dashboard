@@ -1,6 +1,10 @@
 import os
 import sys
 import json
+import base64
+import hmac
+import hashlib
+import secrets
 import datetime
 
 def get_local_now():
@@ -8,7 +12,7 @@ def get_local_now():
     tz_bd = datetime.timezone(datetime.timedelta(hours=6))
     return datetime.datetime.now(tz_bd)
 import io
-from flask import Flask, request, jsonify, send_from_directory, send_file, redirect
+from flask import Flask, request, jsonify, send_from_directory, send_file, redirect, g
 
 # Try importing CORS defensively
 try:
@@ -81,9 +85,113 @@ database.migrate_excel_to_sqlite()
 
 EXCEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tasks.xlsx")
 MASTER_ADMIN_USER = "admin"
-MASTER_ADMIN_PASS = "admin123"
+MASTER_ADMIN_PASS = os.environ.get("NGNC_ADMIN_PASS", "admin123")
 ONLINE_USERS = {} # username (lower) -> last active datetime
 ONLINE_TIMEOUT_SECONDS = 120 # User remains online as long as heartbeat received within 2 minutes
+AUTH_TOKEN_TTL_SECONDS = 7 * 24 * 3600
+_SECRET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ngnc_secret")
+_CACHED_SECRET_KEY = None
+
+
+def _get_secret_key():
+    global _CACHED_SECRET_KEY
+    if _CACHED_SECRET_KEY:
+        return _CACHED_SECRET_KEY
+    env_key = os.environ.get("NGNC_SECRET_KEY", "").strip()
+    if env_key:
+        _CACHED_SECRET_KEY = env_key.encode("utf-8")
+        return _CACHED_SECRET_KEY
+    if os.path.exists(_SECRET_FILE):
+        try:
+            with open(_SECRET_FILE, "r", encoding="utf-8") as f:
+                val = f.read().strip()
+                if val:
+                    _CACHED_SECRET_KEY = val.encode("utf-8")
+                    return _CACHED_SECRET_KEY
+        except Exception:
+            pass
+    new_key = secrets.token_hex(32)
+    try:
+        with open(_SECRET_FILE, "w", encoding="utf-8") as f:
+            f.write(new_key)
+    except Exception:
+        pass
+    _CACHED_SECRET_KEY = new_key.encode("utf-8")
+    return _CACHED_SECRET_KEY
+
+
+def issue_auth_token(username, name, role):
+    payload = {
+        "u": str(username).strip().lower(),
+        "name": str(name).strip(),
+        "role": str(role).strip().lower(),
+        "exp": int(time.time()) + AUTH_TOKEN_TTL_SECONDS,
+    }
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(_get_secret_key(), b64.encode("ascii"), hashlib.sha256).digest()
+    sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"{b64}.{sig_b64}"
+
+
+def verify_auth_token(token):
+    if not token or "." not in token:
+        return None
+    try:
+        b64, sig_b64 = token.strip().split(".", 1)
+        expected_sig = hmac.new(_get_secret_key(), b64.encode("ascii"), hashlib.sha256).digest()
+        expected_b64 = base64.urlsafe_b64encode(expected_sig).decode("ascii").rstrip("=")
+        if not hmac.compare_digest(sig_b64, expected_b64):
+            return None
+        padded = b64 + "=" * (-len(b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if int(payload.get("exp", 0)) < int(time.time()):
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+def _extract_bearer_token():
+    auth_hdr = request.headers.get("Authorization", "")
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    if request.method == "GET":
+        return (request.args.get("token") or "").strip()
+    return ""
+
+
+@app.before_request
+def _api_auth_guard():
+    if not request.path.startswith("/api/"):
+        return None
+    if request.method == "OPTIONS":
+        return None
+    if request.path in ("/api/auth/login", "/api/auth/logout", "/api/task-presets"):
+        return None
+
+    token = _extract_bearer_token()
+    claims = verify_auth_token(token)
+    if not claims:
+        return jsonify({"error": "unauthorized", "message": "Authentication required. Please sign in."}), 401
+
+    g.auth_user = claims
+    is_admin = claims.get("role") == "admin" or claims.get("u") == MASTER_ADMIN_USER
+
+    admin_only = (
+        request.path.startswith("/api/admin/")
+        or request.path == "/api/users/import"
+        or request.path == "/api/tasks/import"
+        or (request.path == "/api/users" and request.method == "POST")
+        or (request.path.startswith("/api/users/") and request.method == "DELETE")
+        or (request.path == "/api/tasks" and request.method == "DELETE")
+        or request.path == "/api/roster/batch-update"
+        or (request.path == "/api/shifts" and request.method == "POST")
+        or (request.path == "/api/quicklinks" and request.method == "POST")
+    )
+    if admin_only and not is_admin:
+        return jsonify({"error": "forbidden", "message": "Admin privileges required."}), 403
+    return None
 
 SHIFT_HOURS = {
     "M": {"start": "09:30", "end": "18:30", "name": "Morning Shift"},
@@ -882,6 +990,11 @@ def serve_static(path):
     return send_from_directory("static", path)
 
 # --- Authentication Endpoint ---
+def _get_client_ip():
+    fwd = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    return fwd or (request.remote_addr or "unknown")
+
+
 @app.route("/api/auth/login", methods=["POST"])
 def login():
     try:
@@ -891,12 +1004,23 @@ def login():
         
         if not username or not password:
             return jsonify({"error": "invalid_input", "message": "Username and password are required."}), 400
+
+        rate_key = f"{_get_client_ip()}:{username.lower()}"
+        allowed, retry_after = database.db_check_login_rate_limit(rate_key)
+        if not allowed:
+            return jsonify({
+                "error": "rate_limited",
+                "message": f"Too many failed login attempts. Try again in {retry_after}s."
+            }), 429
             
         # Hardcoded master check OR sheet lookup
-        if username.lower() == MASTER_ADMIN_USER and password == MASTER_ADMIN_PASS:
+        if username.lower() == MASTER_ADMIN_USER and hmac.compare_digest(str(password), str(MASTER_ADMIN_PASS)):
+            database.db_clear_login_failures(rate_key)
             ONLINE_USERS[MASTER_ADMIN_USER] = get_local_now()
+            token = issue_auth_token(MASTER_ADMIN_USER, "System Administrator", "admin")
             return jsonify({
                 "success": True,
+                "token": token,
                 "user": {
                     "username": MASTER_ADMIN_USER,
                     "name": "System Administrator",
@@ -905,17 +1029,22 @@ def login():
                 }
             })
             
-        # Lookup in Users sheet
+        # Lookup in Users sheet / SQLite
         users = load_users_from_excel()
         for u in users:
-            if u["username"].lower() == username.lower() and u["password"] == password:
+            if u["username"].lower() == username.lower() and database.verify_password(password, u["password"]):
                 u_lower = u["username"].lower()
+                database.db_clear_login_failures(rate_key)
+                if not str(u["password"]).startswith("scrypt$"):
+                    database.db_upgrade_user_password_hash(u_lower, password)
                 ONLINE_USERS[u_lower] = get_local_now()
                 # Determine role: username "admin" is always admin, others are user
                 role = "admin" if u_lower == MASTER_ADMIN_USER else "user"
                 active_break = database.db_get_user_active_break(u_lower)
+                token = issue_auth_token(u["username"], u["name"], role)
                 return jsonify({
                     "success": True,
+                    "token": token,
                     "user": {
                         "username": u["username"],
                         "name": u["name"],
@@ -925,17 +1054,26 @@ def login():
                         "active_break": active_break
                     }
                 })
-                
+
+        database.db_record_login_failure(rate_key)
         return jsonify({"error": "unauthorized", "message": "Invalid username or password."}), 401
         
     except Exception as e:
         return jsonify({"error": "error", "message": str(e)}), 500
 
+
+@app.route("/api/auth/verify", methods=["GET"])
+def verify_session_token():
+    return jsonify({"success": True, "user": g.auth_user}), 200
+
+
 @app.route("/api/auth/logout", methods=["POST"])
 def logout():
     try:
+        token = _extract_bearer_token()
+        claims = verify_auth_token(token) if token else None
         data = request.get_json(silent=True) or {}
-        username = data.get("username", "") or request.args.get("username", "")
+        username = (claims.get("u") if claims else "") or data.get("username", "") or request.args.get("username", "")
         username = username.strip().lower()
         if username and username in ONLINE_USERS:
             ONLINE_USERS.pop(username, None)
@@ -2372,8 +2510,12 @@ def get_task_presets():
 def start_engineer_break():
     try:
         data = request.get_json(silent=True) or {}
-        username = str(data.get("username") or "").strip().lower()
-        engineer_name = str(data.get("engineer_name") or "").strip()
+        claims = getattr(g, "auth_user", None) or {}
+        is_admin = claims.get("role") == "admin"
+        username = str(data.get("username") or "").strip().lower() if is_admin else str(claims.get("u") or "").strip().lower()
+        if not username:
+            username = str(claims.get("u") or "").strip().lower()
+        engineer_name = str(data.get("engineer_name") or "").strip() if is_admin else str(claims.get("name") or "").strip()
         category = str(data.get("category") or "Break").strip()
         note = str(data.get("note") or "").strip()
         source = str(data.get("source") or "app").strip()
@@ -2407,7 +2549,11 @@ def start_engineer_break():
 def end_engineer_break():
     try:
         data = request.get_json(silent=True) or {}
-        username = str(data.get("username") or "").strip().lower()
+        claims = getattr(g, "auth_user", None) or {}
+        is_admin = claims.get("role") == "admin"
+        username = str(data.get("username") or "").strip().lower() if is_admin else str(claims.get("u") or "").strip().lower()
+        if not username:
+            username = str(claims.get("u") or "").strip().lower()
         if not username:
             return jsonify({"error": "invalid_input", "message": "Username is required."}), 400
 
@@ -2830,4 +2976,11 @@ if __name__ == "__main__":
     except PermissionError:
         print("[WARNING] tasks.xlsx is currently open. The database will initialize when the file is closed.")
     port = int(os.environ.get("PORT", 5050))
-    app.run(host="0.0.0.0", port=port, debug=True)
+    ssl_ctx = None
+    if os.environ.get("NGNC_SSL") == "1":
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        cert_file = os.path.join(base_dir, "ssl", "server.crt")
+        key_file = os.path.join(base_dir, "ssl", "server.key")
+        if os.path.exists(cert_file) and os.path.exists(key_file):
+            ssl_ctx = (cert_file, key_file)
+    app.run(host="0.0.0.0", port=port, debug=True, ssl_context=ssl_ctx)

@@ -12,8 +12,18 @@ android {
         applicationId = "com.link3.ngncdashboard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.7.0"
+        val versionFile = rootProject.file("../VERSION")
+        val resolvedVer = if (versionFile.exists()) versionFile.readText().trim().removePrefix("v") else "1.8.0"
+        val verParts = resolvedVer.split(".").mapNotNull { it.toIntOrNull() }
+        val computedCode = if (verParts.size == 3) (verParts[0] * 10000 + verParts[1] * 100 + verParts[2]) else 10800
+        versionCode = computedCode
+        versionName = resolvedVer
+        buildConfigField("String", "APP_VERSION", "\"v$resolvedVer\"")
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
     }
 
     buildTypes {
@@ -31,9 +41,6 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
-    }
-    buildFeatures {
-        compose = true
     }
 }
 

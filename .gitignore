@@ -47,7 +47,25 @@ backup_settings.json
 VLAN Search.exe_extracted/
 extracted_vlan_search/
 backups/
+releases/
 *.exe
+*.apk
 *.zip
 *.cap
 *.pcap
+
+# Security & local runtime secrets / databases
+.tools/
+.ngnc_secret
+ssl/server.key
+tasks.db
+tasks.db-wal
+tasks.db-shm
+desktop_app/build/
+desktop_app/dist/
+desktop_app/*.spec
+desktop_app/desktop_config.json
+android_app/.gradle/
+android_app/.kotlin/
+android_app/local.properties
+android_app/app/build/

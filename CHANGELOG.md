@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to **NGNC-Dashboard** are documented in this file.
+Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
+
+## [1.8.0] - 2026-11-29
+### Added
+- Centralized SemVer source in `VERSION` (`1.8.0`), dynamic build output naming for Desktop (`NGNC-Dashboard-Desktop-v1.8.0.exe`) and Android (`NGNC-Dashboard-Android-v1.8.0.apk`), and archived per-version outputs under `releases/v1.8.0/`.
+- Layer 1 SAN SSL (`9443`) + certificate/SPKI pinning across Desktop (`server.crt` & WebView2), Android (`R.raw.server_cert`), and dual HTTP/HTTPS server runner (`deploy.py` / `app.py`).
+- Layer 2 `scrypt` password hashing, SQLite login attempt rate limiting (`login_attempts`), and HMAC-SHA256 Bearer token authentication across all `/api/*` endpoints (`database.py`, `app.py`, web `fetch` interceptor).
+- Compact right-docked Desktop Supervisor & Engineer Widget (`460px`) with `DWMWA_EXTENDED_FRAME_BOUNDS` zero-gap taskbar alignment (`BOTTOM_GAP: 0`).
+- Transparency preset button (`Solid 100%` / `Trans XX%`) plus inline live `35%–100%` Transparency slider bar synced to parent + embedded WebView2.
+- Win32 foreground-overlap Auto-Hide to `28x136` right-edge pill (`Hide:ON/OFF`) and `Pin:ON/OFF` always-on-top toggle.
+- Supervisor tab (`Duty`, `Avail`, `Busy`, `Break` KPIs, filters, search, engineer drill-down panel) and Breaks analytics tab.
+- Embedded Edge WebView2 `Full Web` mode (`WS_CHILD` `SetParent` strictly inside `web_host_frame`, auto-injected Bearer `localStorage` session, in-frame navigation for `/`, `/customer-tracker`, `/olt-t-shoot`, `/vlan-search`, and `window.open`/`target="_blank"` capture).
+- Dedicated `Init` / `Init Size` button in header Row 1 and `Full Web` toolbar to un-maximize (`zoomed` -> `normal`) and snap back to initial `460px` docked bounds.
+- Android `v1.8.0` Compose UI version synchronization (`BuildConfig.APP_VERSION`, `strings.xml`, `build_android.bat`).
+
+### Fixed
+- Fixed dim disabled font contrast on `BACK (Go Online)` by enforcing `text_color="#ffffff"` and `text_color_disabled="#ffffff"` across all states.
+- Fixed Windows 125% DPI scaling geometry offset that clipped right-side controls and extended behind the taskbar.
+- Fixed WebView2 WinForms cross-thread `Opacity`/`TopMost` blocking and stdin `readline()` buffering in `--webview-host` subprocess IPC.
+
+## [1.7.0] - 2026-11-29
+### Added
+- Quick Task Entry presets, `1-Tap Start`, Break Mode controls, Duty & Break Status analytics (`/api/duty-status`, `/api/breaks/*`), initial Desktop and Android (`v1.7.0`) clients (`b4cb121`).

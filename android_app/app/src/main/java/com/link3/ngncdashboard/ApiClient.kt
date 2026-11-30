@@ -1,5 +1,6 @@
 package com.link3.ngncdashboard
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -9,7 +10,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 data class UserSession(
     val username: String,
@@ -88,16 +95,81 @@ data class BreakActionResult(
     val message: String
 )
 
-class ApiClient(initialBaseUrl: String) {
+class UnauthorizedException(message: String) : RuntimeException(message)
+
+class ApiClient(context: Context, initialBaseUrl: String) {
     @Volatile
     var baseUrl: String = initialBaseUrl.trim().trimEnd('/')
 
+    @Volatile
+    var authToken: String? = null
+
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = buildHttpClient(context.applicationContext)
+
+    private fun buildHttpClient(appContext: Context): OkHttpClient {
+        val builder = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val orig = chain.request()
+                val tok = authToken
+                val req = if (!tok.isNullOrBlank() && orig.header("Authorization") == null) {
+                    orig.newBuilder().header("Authorization", "Bearer $tok").build()
+                } else {
+                    orig
+                }
+                val resp = chain.proceed(req)
+                if (resp.code == 401 && !orig.url.encodedPath.endsWith("/api/auth/login") && !orig.url.encodedPath.endsWith("/api/auth/logout")) {
+                    authToken = null
+                    resp.close()
+                    throw UnauthorizedException("Session expired. Please sign in again.")
+                }
+                resp
+            }
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+
+        try {
+            val sysTmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            sysTmf.init(null as KeyStore?)
+            val systemTm = sysTmf.trustManagers.filterIsInstance<X509TrustManager>().first()
+
+            val cf = CertificateFactory.getInstance("X.509")
+            val pinnedCert = appContext.resources.openRawResource(R.raw.server_cert).use {
+                cf.generateCertificate(it) as X509Certificate
+            }
+            val pinKs = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                load(null, null)
+                setCertificateEntry("ngnc_server", pinnedCert)
+            }
+            val pinTmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            pinTmf.init(pinKs)
+            val pinnedTm = pinTmf.trustManagers.filterIsInstance<X509TrustManager>().first()
+
+            val compositeTm = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                    systemTm.checkClientTrusted(chain, authType)
+                }
+
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                    try {
+                        systemTm.checkServerTrusted(chain, authType)
+                    } catch (sysEx: Exception) {
+                        pinnedTm.checkServerTrusted(chain, authType)
+                    }
+                }
+
+                override fun getAcceptedIssuers(): Array<X509Certificate> =
+                    systemTm.acceptedIssuers + pinnedTm.acceptedIssuers
+            }
+            val sslCtx = SSLContext.getInstance("TLS")
+            sslCtx.init(null, arrayOf(compositeTm), null)
+            builder.sslSocketFactory(sslCtx.socketFactory, compositeTm)
+        } catch (_: Exception) {
+        }
+
+        return builder.build()
+    }
 
     private fun url(path: String): String = "${baseUrl.trim().trimEnd('/')}$path"
 
@@ -125,6 +197,7 @@ class ApiClient(initialBaseUrl: String) {
             if (!resp.isSuccessful || !json.optBoolean("success", false)) {
                 throw RuntimeException(json.optString("message", "Login failed (${resp.code})"))
             }
+            authToken = json.optString("token", "").ifBlank { null }
             val u = json.getJSONObject("user")
             UserSession(
                 username = u.getString("username"),
@@ -142,6 +215,8 @@ class ApiClient(initialBaseUrl: String) {
             val req = Request.Builder().url(url("/api/auth/logout")).post(body).build()
             client.newCall(req).execute().close()
         } catch (_: Exception) {
+        } finally {
+            authToken = null
         }
     }
 

@@ -83,10 +83,13 @@ class MainActivity : ComponentActivity() {
 fun NGNCAppRoot() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ngnc_prefs", Context.MODE_PRIVATE) }
-    val savedServer = remember { prefs.getString("server_url", "http://203.76.96.218:9000") ?: "http://203.76.96.218:9000" }
+    val rawSavedServer = remember { prefs.getString("server_url", "https://203.76.96.218:9443") ?: "https://203.76.96.218:9443" }
+    val savedServer = remember(rawSavedServer) {
+        if (rawSavedServer in listOf("http://203.76.96.218:9000", "https://203.76.96.218:9000")) "https://203.76.96.218:9443" else rawSavedServer
+    }
     val savedUser = remember { prefs.getString("username", "") ?: "" }
 
-    val api = remember { ApiClient(savedServer) }
+    val api = remember { ApiClient(context, savedServer) }
     var session by remember { mutableStateOf<UserSession?>(null) }
 
     if (session == null) {
@@ -143,8 +146,8 @@ fun LoginScreen(
         ) {
             Column(modifier = Modifier.padding(22.dp)) {
                 Text(
-                    "NGNC Engineer Console",
-                    fontSize = 22.sp,
+                    "NGNC Engineer Console ${BuildConfig.APP_VERSION}",
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
@@ -169,10 +172,10 @@ fun LoginScreen(
                         .padding(top = 6.dp, bottom = 10.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { serverUrl = "http://203.76.96.218:9000" },
+                        onClick = { serverUrl = "https://203.76.96.218:9443" },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(vertical = 4.dp)
-                    ) { Text("Live Server", fontSize = 11.sp) }
+                    ) { Text("Live HTTPS", fontSize = 11.sp) }
                     OutlinedButton(
                         onClick = { serverUrl = "http://10.0.2.2:5050" },
                         modifier = Modifier.weight(1f),
@@ -267,6 +270,8 @@ fun MainDashboardScreen(
             localBreakExtraSec = 0
             dutyStatus = ds
             myActiveTasks = tasks
+        } catch (e: UnauthorizedException) {
+            onLogout()
         } catch (e: Exception) {
             toastMsg = e.message ?: "Sync error"
             toastIsError = true
@@ -301,7 +306,7 @@ fun MainDashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            session.name,
+                            "${session.name} · ${BuildConfig.APP_VERSION}",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White

@@ -4,6 +4,9 @@ import sqlite3
 import datetime
 import threading
 import time
+import hashlib
+import hmac
+import secrets
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
@@ -144,6 +147,13 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_breaks_date ON engineer_breaks(date_str);
         CREATE INDEX IF NOT EXISTS idx_breaks_user_status ON engineer_breaks(username, status);
+
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            attempt_key TEXT PRIMARY KEY,
+            fail_count INTEGER DEFAULT 0,
+            first_fail_ts REAL DEFAULT 0,
+            locked_until REAL DEFAULT 0
+        );
         """)
     conn.close()
 
@@ -481,6 +491,125 @@ def db_get_users():
         })
     return users
 
+def hash_password(plain_password):
+    salt = secrets.token_hex(16)
+    dk = hashlib.scrypt(
+        str(plain_password).encode("utf-8"),
+        salt=bytes.fromhex(salt),
+        n=16384,
+        r=8,
+        p=1,
+        dklen=32,
+    )
+    return f"scrypt${salt}${dk.hex()}"
+
+
+def verify_password(plain_password, stored_password):
+    plain = str(plain_password or "")
+    stored = str(stored_password or "")
+    if not stored:
+        return False
+    if stored.startswith("scrypt$"):
+        parts = stored.split("$")
+        if len(parts) != 3:
+            return False
+        try:
+            salt = bytes.fromhex(parts[1])
+            expected = bytes.fromhex(parts[2])
+            dk = hashlib.scrypt(plain.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=len(expected))
+            return hmac.compare_digest(dk, expected)
+        except Exception:
+            return False
+    return hmac.compare_digest(plain.encode("utf-8"), stored.encode("utf-8"))
+
+
+def db_upgrade_user_password_hash(username, plain_password):
+    u_clean = str(username or "").strip().lower()
+    if not u_clean:
+        return
+    hashed = hash_password(plain_password)
+    conn = get_db()
+    try:
+        with conn:
+            conn.execute("UPDATE users SET password = ? WHERE LOWER(username) = ?", (hashed, u_clean))
+    finally:
+        conn.close()
+
+
+def _ensure_login_attempts_table(conn):
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS login_attempts (
+        attempt_key TEXT PRIMARY KEY,
+        fail_count INTEGER DEFAULT 0,
+        first_fail_ts REAL DEFAULT 0,
+        locked_until REAL DEFAULT 0
+    )
+    """)
+
+
+def db_check_login_rate_limit(attempt_key, window_sec=300):
+    now_ts = time.time()
+    conn = get_db()
+    try:
+        _ensure_login_attempts_table(conn)
+        cur = conn.cursor()
+        cur.execute("SELECT fail_count, first_fail_ts, locked_until FROM login_attempts WHERE attempt_key = ?", (attempt_key,))
+        row = cur.fetchone()
+        if not row:
+            return True, 0
+        locked_until = float(row["locked_until"] or 0)
+        if locked_until > now_ts:
+            return False, max(1, int(locked_until - now_ts))
+        first_ts = float(row["first_fail_ts"] or 0)
+        if first_ts and (now_ts - first_ts) > window_sec:
+            with conn:
+                conn.execute("DELETE FROM login_attempts WHERE attempt_key = ?", (attempt_key,))
+        return True, 0
+    finally:
+        conn.close()
+
+
+def db_record_login_failure(attempt_key, max_fails=8, window_sec=300, lock_sec=300):
+    now_ts = time.time()
+    conn = get_db()
+    try:
+        with conn:
+            _ensure_login_attempts_table(conn)
+            cur = conn.cursor()
+            cur.execute("SELECT fail_count, first_fail_ts FROM login_attempts WHERE attempt_key = ?", (attempt_key,))
+            row = cur.fetchone()
+            if not row or (now_ts - float(row["first_fail_ts"] or 0)) > window_sec:
+                fail_count = 1
+                first_ts = now_ts
+            else:
+                fail_count = int(row["fail_count"] or 0) + 1
+                first_ts = float(row["first_fail_ts"] or now_ts)
+            locked_until = (now_ts + lock_sec) if fail_count >= max_fails else 0.0
+            conn.execute(
+                """
+                INSERT INTO login_attempts (attempt_key, fail_count, first_fail_ts, locked_until)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(attempt_key) DO UPDATE SET
+                    fail_count = excluded.fail_count,
+                    first_fail_ts = excluded.first_fail_ts,
+                    locked_until = excluded.locked_until
+                """,
+                (attempt_key, fail_count, first_ts, locked_until),
+            )
+    finally:
+        conn.close()
+
+
+def db_clear_login_failures(attempt_key):
+    conn = get_db()
+    try:
+        with conn:
+            _ensure_login_attempts_table(conn)
+            conn.execute("DELETE FROM login_attempts WHERE attempt_key = ?", (attempt_key,))
+    finally:
+        conn.close()
+
+
 def db_add_user(username, name, password):
     u_clean = username.strip().lower()
     if not u_clean:
@@ -493,8 +622,9 @@ def db_add_user(username, name, password):
             if cur.fetchone():
                 return False, "Username already exists."
             now_str = get_local_now().strftime("%Y-%m-%d %H:%M")
+            hashed_pw = hash_password(password)
             conn.execute("INSERT INTO users (username, name, password, created_at, reports_access) VALUES (?, ?, ?, ?, ?)",
-                         (username.strip(), name.strip(), password, now_str, "false"))
+                         (username.strip(), name.strip(), hashed_pw, now_str, "false"))
             conn.execute("INSERT OR IGNORE INTO owners (name) VALUES (?)", (name.strip(),))
     finally:
         conn.close()
@@ -534,9 +664,10 @@ def db_update_user_password(username, current_password, new_password, is_admin_o
             if not row:
                 return False, "User not found."
             if not is_admin_override:
-                if str(row["password"] or "") != str(current_password or ""):
+                if not verify_password(current_password, row["password"]):
                     return False, "Current password does not match."
-            conn.execute("UPDATE users SET password = ? WHERE LOWER(username) = ?", (str(new_password).strip(), u_clean))
+            hashed_pw = hash_password(str(new_password).strip())
+            conn.execute("UPDATE users SET password = ? WHERE LOWER(username) = ?", (hashed_pw, u_clean))
     finally:
         conn.close()
     schedule_excel_sync()

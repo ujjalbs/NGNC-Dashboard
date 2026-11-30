@@ -1,6 +1,33 @@
 document.addEventListener('DOMContentLoaded', () => {
     const API_BASE = '/api';
 
+    // Attach Bearer auth token automatically to all /api/ calls
+    const _origFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const isApiCall = url.startsWith('/api/') || url.includes('/api/');
+        if (isApiCall) {
+            const token = localStorage.getItem('ngncAuthToken');
+            if (token) {
+                init = init ? { ...init } : {};
+                const headers = new Headers(init.headers || (typeof input !== 'string' && input.headers) || {});
+                if (!headers.has('Authorization')) {
+                    headers.set('Authorization', `Bearer ${token}`);
+                }
+                init.headers = headers;
+            }
+        }
+        const res = await _origFetch(input, init);
+        if (res.status === 401 && isApiCall && !url.includes('/api/auth/login') && !url.includes('/api/auth/logout')) {
+            if (localStorage.getItem('currentUser') || localStorage.getItem('ngncAuthToken')) {
+                localStorage.removeItem('currentUser');
+                localStorage.removeItem('ngncAuthToken');
+                if (typeof checkAuth === 'function') checkAuth();
+            }
+        }
+        return res;
+    };
+
     // Theme Mode Init
     const btnThemeToggle = document.getElementById('btnThemeToggle');
     const themeToggleIcon = document.getElementById('themeToggleIcon');
@@ -366,7 +393,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Session / Authentication State Check ---
     function checkAuth() {
         const storedUser = localStorage.getItem('currentUser');
-        if (storedUser) {
+        const storedToken = localStorage.getItem('ngncAuthToken');
+        if (storedUser && storedToken) {
             currentUser = JSON.parse(storedUser);
             startHeartbeat();
             
@@ -477,6 +505,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (response.ok && data.success) {
                 showToast(`Welcome back, ${data.user.name}!`, 'success');
+                if (data.token) {
+                    localStorage.setItem('ngncAuthToken', data.token);
+                }
                 localStorage.setItem('currentUser', JSON.stringify(data.user));
                 loginForm.reset();
                 checkAuth();
@@ -494,6 +525,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btnLogout.addEventListener('click', () => {
         const userLoggingOut = currentUser ? currentUser.username : null;
         localStorage.removeItem('currentUser');
+        localStorage.removeItem('ngncAuthToken');
         stopHeartbeat();
         if (userLoggingOut) {
             try {
@@ -860,7 +892,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnConsoleExportFull = document.getElementById('btnConsoleExportFull');
     if (btnConsoleExportFull) {
         btnConsoleExportFull.addEventListener('click', () => {
-            window.location.href = `${API_BASE}/tasks/export`;
+            const tok = encodeURIComponent(localStorage.getItem('ngncAuthToken') || '');
+            window.location.href = `${API_BASE}/tasks/export?token=${tok}`;
         });
     }
 
@@ -876,7 +909,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast("Please select both start and end dates.", "warning");
                 return;
             }
-            window.location.href = `${API_BASE}/tasks/export?start_date=${start}&end_date=${end}`;
+            const tok = encodeURIComponent(localStorage.getItem('ngncAuthToken') || '');
+            window.location.href = `${API_BASE}/tasks/export?start_date=${start}&end_date=${end}&token=${tok}`;
         });
     }
 
@@ -2682,7 +2716,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnExportFull) {
         btnExportFull.addEventListener('click', () => {
             showToast('Downloading full Excel database...', 'info');
-            window.location.href = `${API_BASE}/tasks/export`;
+            const tok = encodeURIComponent(localStorage.getItem('ngncAuthToken') || '');
+            window.location.href = `${API_BASE}/tasks/export?token=${tok}`;
         });
     }
 
@@ -2697,7 +2732,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             showToast('Generating date-wise Excel report...', 'info');
-            window.location.href = `${API_BASE}/tasks/export?start_date=${startDate}&end_date=${endDate}`;
+            const tok = encodeURIComponent(localStorage.getItem('ngncAuthToken') || '');
+            window.location.href = `${API_BASE}/tasks/export?start_date=${startDate}&end_date=${endDate}&token=${tok}`;
         });
     }
 

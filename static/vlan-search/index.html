@@ -11,6 +11,24 @@
     <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        (function () {
+            const _origFetch = window.fetch.bind(window);
+            window.fetch = function (input, init) {
+                const url = typeof input === 'string' ? input : (input && input.url) || '';
+                if (url.startsWith('/api/') || url.includes('/api/')) {
+                    const token = localStorage.getItem('ngncAuthToken');
+                    if (token) {
+                        init = init ? Object.assign({}, init) : {};
+                        const headers = new Headers(init.headers || (typeof input !== 'string' && input.headers) || {});
+                        if (!headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + token);
+                        init.headers = headers;
+                    }
+                }
+                return _origFetch(input, init);
+            };
+        })();
+    </script>
     <style>
         :root {
             --bg-base: #0a0e17;

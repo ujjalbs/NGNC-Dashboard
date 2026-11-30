@@ -43,7 +43,7 @@ def sftp_upload_dir(sftp, local_dir, remote_dir, uploaded_files=None):
         uploaded_files = []
     sftp_mkdir_safe(sftp, remote_dir)
     for entry in os.listdir(local_dir):
-        if entry in ['.git', '__pycache__', 'node_modules', 'deploy.py', 'deploy.log', 'run.bat', 'test_app.py', '.agents', '.system_generated', 'task.md', 'walkthrough.md', 'implementation_plan.md', 'PulseTrace.exe', 'ping-monitor.exe', 'Ping-monitor.zip', 'server.log', 'app.log', 'backups', 'VLAN Search.exe_extracted', 'extracted_vlan_search'] or entry.endswith('.exe') or entry.startswith('VLAN Search'):
+        if entry in ['.git', '__pycache__', 'node_modules', 'venv', '.tools', 'desktop_app', 'android_app', 'deploy.py', 'deploy.log', 'run.bat', 'test_app.py', 'connect-server.bat', 'deploy-server.bat', 'ssh-server.bat', '.ngnc_secret', '.agents', '.system_generated', 'task.md', 'walkthrough.md', 'implementation_plan.md', 'PulseTrace.exe', 'ping-monitor.exe', 'Ping-monitor.zip', 'server.log', 'server.err.log', 'app.log', 'app_ssl.log', 'app.err.log', 'app.pid', 'ping-monitor.pid', 'tasks.db-wal', 'tasks.db-shm', 'backups', 'VLAN Search.exe_extracted', 'extracted_vlan_search'] or entry.endswith(('.exe', '.pid', '.apk')) or entry.startswith('VLAN Search'):
             continue
         local_path = os.path.join(local_dir, entry)
         remote_path = remote_dir + '/' + entry
@@ -86,13 +86,18 @@ def main():
     port = 30222
     username = 'subrata'
     password = 'Ai@Link3@2050'
+    key_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.tools', 'ssh', 'ngnc_server_ed25519')
+    use_key = os.path.exists(key_path)
     
-    print(f"Connecting to remote server {host}:{port} as {username}...")
+    print(f"Connecting to remote server {host}:{port} as {username} ({'SSH key' if use_key else 'password'})...")
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     
     try:
-        ssh.connect(host, port=port, username=username, password=password, timeout=15)
+        if use_key:
+            ssh.connect(host, port=port, username=username, key_filename=key_path, timeout=15, allow_agent=False, look_for_keys=False)
+        else:
+            ssh.connect(host, port=port, username=username, password=password, timeout=15)
         print("Connected successfully!")
         
         # 1. Create target deployment directory
@@ -126,19 +131,24 @@ def main():
             print("Checking ping-monitor dependencies on remote host...")
             run_remote_command(ssh, f"cd {remote_dir}/ping-monitor && npm install --omit=dev")
             
-            # Write start.sh helper script
+            # Write start.sh helper script (HTTP on 9000 for upstream proxy + Self-Signed HTTPS on 9443)
             start_script = (
                 "#!/bin/bash\n"
                 "echo 'Stopping any existing Task Manager & PulseTrace processes...'\n"
                 "pkill -f 'python3 /home/subrata/task-manager/app.py' 2>/dev/null || true\n"
                 "pkill -f 'gunicorn' 2>/dev/null || true\n"
                 "pkill -f 'node server.js' 2>/dev/null || true\n"
-                "sleep 3\n"
+                "sleep 2\n"
                 "echo 'Starting PulseTrace diagnostic daemon on port 3000...'\n"
-                "cd /home/subrata/task-manager/ping-monitor && nohup node server.js > /home/subrata/task-manager/ping-monitor/server.log 2>&1 &\n"
-                "echo 'Starting Task Manager with Gunicorn (4 workers, 2 threads) on port 9000...'\n"
-                "cd /home/subrata/task-manager && nohup python3 -m gunicorn --workers=4 --threads=2 --bind=0.0.0.0:9000 app:app > /home/subrata/task-manager/app.log 2>&1 &\n"
-                "sleep 5\n"
+                "cd /home/subrata/task-manager/ping-monitor && setsid node server.js </dev/null >/home/subrata/task-manager/ping-monitor/server.log 2>&1 &\n"
+                "cd /home/subrata/task-manager\n"
+                "echo 'Starting Task Manager HTTP (4 workers, 2 threads) on port 9000...'\n"
+                "setsid python3 -m gunicorn --workers=4 --threads=2 --bind=0.0.0.0:9000 app:app </dev/null >/home/subrata/task-manager/app.log 2>&1 &\n"
+                "if [ -f /home/subrata/task-manager/ssl/server.crt ] && [ -f /home/subrata/task-manager/ssl/server.key ]; then\n"
+                "  echo 'Starting Task Manager HTTPS (2 workers, 2 threads) on port 9443...'\n"
+                "  setsid python3 -m gunicorn --certfile=/home/subrata/task-manager/ssl/server.crt --keyfile=/home/subrata/task-manager/ssl/server.key --workers=2 --threads=2 --bind=0.0.0.0:9443 app:app </dev/null >/home/subrata/task-manager/app_ssl.log 2>&1 &\n"
+                "fi\n"
+                "sleep 3\n"
                 "echo 'All services started.'\n"
             )
             
@@ -162,14 +172,21 @@ def main():
                 ssh.exec_command("echo ping")
             except Exception:
                 print("Re-establishing SSH connection for verification...")
-                ssh.connect(host, port=port, username=username, password=password, timeout=30)
+                if use_key:
+                    ssh.connect(host, port=port, username=username, key_filename=key_path, timeout=30, allow_agent=False, look_for_keys=False)
+                else:
+                    ssh.connect(host, port=port, username=username, password=password, timeout=30)
 
             # Verify connectivity with retries for Gunicorn startup
-            print("Verifying response from port 9000...")
+            print("Verifying HTTP (9000) and HTTPS (9443)...")
             verified = False
+            use_https = os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ssl', 'server.crt'))
+            verify_cmd = "curl -fsSI http://127.0.0.1:9000/ >/dev/null"
+            if use_https:
+                verify_cmd += " && curl -fsSI --cacert /home/subrata/task-manager/ssl/server.crt https://127.0.0.1:9443/ >/dev/null"
             for attempt in range(1, 6):
                 time.sleep(3)
-                verify_code, _ = run_remote_command(ssh, "curl -I http://127.0.0.1:9000/")
+                verify_code, _ = run_remote_command(ssh, verify_cmd)
                 if verify_code == 0:
                     verified = True
                     break
@@ -178,10 +195,10 @@ def main():
             if verified:
                 print("\nNative service fallback deployment completed successfully!")
             else:
-                print("\nError verifying port 9000 interface after 5 attempts.")
+                print("\nError verifying port 9000/9443 interface after 5 attempts.")
                 sys.exit(1)
         
-        print(f"\nDeployment completed successfully! Access the app at http://{host}:9000")
+        print(f"\nDeployment completed successfully! HTTP: http://{host}:9000 | HTTPS: https://{host}:9443")
         
     except Exception as e:
         print(f"Deployment failed: {e}")

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">NGNC Dashboard</string>
+    <string name="app_version">v1.8.0</string>
 </resources>
