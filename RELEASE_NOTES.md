@@ -2,6 +2,19 @@
 
 ---
 
+## v1.8.1 (2026-11-30) — Direct Universal Live HTTPS NodePort (`203.76.96.218:30443`)
+
+### Changes
+- **Live External HTTPS Endpoint (`https://203.76.96.218:30443`)**:
+  - Updated `DEFAULT_LIVE_URL` in [ngnc_desktop.py](file:///D:/AI-Projects/NGNC-Dashboard/desktop_app/ngnc_desktop.py) and default/`Live HTTPS` URLs in [MainActivity.kt](file:///D:/AI-Projects/NGNC-Dashboard/android_app/app/src/main/java/com/link3/ngncdashboard/MainActivity.kt) from `:9443` to external Kubernetes NodePort **`https://203.76.96.218:30443`**.
+  - Added automatic config migration from legacy `:9000` / `:9443` URLs to `https://203.76.96.218:30443` on both Windows Desktop and Android.
+  - Enables universal direct pinned-TLS + Bearer-authenticated connections for all team members with **zero SSH tunnel required**, while preserving `Tunnel (:9443)` and `Local (:5050)` as fallback options.
+- **Versioned Artifacts (`v1.8.1`)**:
+  - `releases/v1.8.1/NGNC-Dashboard-Desktop-v1.8.1.exe`
+  - `releases/v1.8.1/NGNC-Dashboard-Android-v1.8.1.apk`
+
+---
+
 ## v1.8.0 (2026-11-29) — Secure Docked Supervisor Widget, Embedded Full Web View & Versioned Builds
 
 ### Highlights

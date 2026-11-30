@@ -83,9 +83,9 @@ class MainActivity : ComponentActivity() {
 fun NGNCAppRoot() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ngnc_prefs", Context.MODE_PRIVATE) }
-    val rawSavedServer = remember { prefs.getString("server_url", "https://203.76.96.218:9443") ?: "https://203.76.96.218:9443" }
+    val rawSavedServer = remember { prefs.getString("server_url", "https://203.76.96.218:30443") ?: "https://203.76.96.218:30443" }
     val savedServer = remember(rawSavedServer) {
-        if (rawSavedServer in listOf("http://203.76.96.218:9000", "https://203.76.96.218:9000")) "https://203.76.96.218:9443" else rawSavedServer
+        if (rawSavedServer in listOf("http://203.76.96.218:9000", "https://203.76.96.218:9000", "https://203.76.96.218:9443")) "https://203.76.96.218:30443" else rawSavedServer
     }
     val savedUser = remember { prefs.getString("username", "") ?: "" }
 
@@ -172,7 +172,7 @@ fun LoginScreen(
                         .padding(top = 6.dp, bottom = 10.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { serverUrl = "https://203.76.96.218:9443" },
+                        onClick = { serverUrl = "https://203.76.96.218:30443" },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(vertical = 4.dp)
                     ) { Text("Live HTTPS", fontSize = 11.sp) }

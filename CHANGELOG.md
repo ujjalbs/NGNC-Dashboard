@@ -3,6 +3,12 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.8.1] - 2026-11-30
+### Changed
+- Switched primary `Live HTTPS` server URL across Desktop (`ngnc_desktop.py`) and Android (`MainActivity.kt`) from `:9443` to reachable external NodePort `https://203.76.96.218:30443` with automatic migration from legacy `:9000`/`:9443` saved URLs.
+- Prioritized direct `https://203.76.96.218:30443` auto-detection on fresh launches so all team members connect directly with pinned SAN SSL + Bearer auth and zero SSH tunnel setup.
+- Built separate `v1.8.1` Desktop EXE and Android APK artifacts (`versionCode = 10801`).
+
 ## [1.8.0] - 2026-11-29
 ### Added
 - Centralized SemVer source in `VERSION` (`1.8.0`), dynamic build output naming for Desktop (`NGNC-Dashboard-Desktop-v1.8.0.exe`) and Android (`NGNC-Dashboard-Android-v1.8.0.apk`), and archived per-version outputs under `releases/v1.8.0/`.

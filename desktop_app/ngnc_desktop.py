@@ -37,7 +37,7 @@ APP_VERSION = _load_app_version()
 APP_TITLE = f"NGNC Supervisor & Engineer Console v{APP_VERSION}"
 DEFAULT_TUNNEL_URL = "https://127.0.0.1:9443"
 DEFAULT_LOCAL_URL = "http://127.0.0.1:5050"
-DEFAULT_LIVE_URL = "https://203.76.96.218:9443"
+DEFAULT_LIVE_URL = "https://203.76.96.218:30443"
 
 SSH_HOST = "203.76.96.218"
 SSH_PORT = "30222"
@@ -434,7 +434,11 @@ def load_config():
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 cfg = json.load(f)
                 url = cfg.get("server_url", "")
-                if url in ("http://203.76.96.218:9000", "https://203.76.96.218:9000"):
+                if url in (
+                    "http://203.76.96.218:9000",
+                    "https://203.76.96.218:9000",
+                    "https://203.76.96.218:9443",
+                ):
                     cfg["server_url"] = DEFAULT_LIVE_URL
                 elif url in ("http://127.0.0.1:9000", "https://127.0.0.1:9000"):
                     cfg["server_url"] = DEFAULT_TUNNEL_URL
@@ -445,7 +449,9 @@ def load_config():
                     return cfg
         except Exception:
             pass
-    if is_tcp_open("127.0.0.1", 9443) or find_ssh_key():
+    if is_tcp_open("203.76.96.218", 30443):
+        default_url = DEFAULT_LIVE_URL
+    elif is_tcp_open("127.0.0.1", 9443) or find_ssh_key():
         default_url = DEFAULT_TUNNEL_URL
     elif is_tcp_open("127.0.0.1", 5050):
         default_url = DEFAULT_LOCAL_URL
