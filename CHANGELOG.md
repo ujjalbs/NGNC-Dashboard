@@ -3,6 +3,11 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.8.2] - 2026-11-30
+### Changed
+- Unified Desktop (`build_desktop.bat`) and Android (`build_android.bat`) build outputs into a single `builds/` directory (`builds/NGNC-Dashboard-Desktop-vX.Y.Z.exe` and `builds/NGNC-Dashboard-Android-vX.Y.Z.apk`) instead of separate nested dist/release folders.
+- Added root `build_all.bat` unified one-click builder for both platforms (`versionCode = 10802`).
+
 ## [1.8.1] - 2026-11-30
 ### Changed
 - Switched primary `Live HTTPS` server URL across Desktop (`ngnc_desktop.py`) and Android (`MainActivity.kt`) from `:9443` to reachable external NodePort `https://203.76.96.218:30443` with automatic migration from legacy `:9000`/`:9443` saved URLs.

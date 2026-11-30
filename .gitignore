@@ -47,6 +47,7 @@ backup_settings.json
 VLAN Search.exe_extracted/
 extracted_vlan_search/
 backups/
+builds/
 releases/
 *.exe
 *.apk

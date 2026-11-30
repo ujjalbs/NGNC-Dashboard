@@ -2,6 +2,16 @@
 
 ---
 
+## v1.8.2 (2026-11-30) — Unified Single-Folder Build Pipeline (`builds/`)
+
+### Changes
+- **Single-Folder Build Output (`D:\AI-Projects\NGNC-Dashboard\builds\`)**:
+  - Updated [build_desktop.bat](file:///D:/AI-Projects/NGNC-Dashboard/desktop_app/build_desktop.bat) (`--distpath "%~dp0..\builds"`) and [build_android.bat](file:///D:/AI-Projects/NGNC-Dashboard/android_app/build_android.bat) so **all versioned Windows `.exe` and Android `.apk` builds** are emitted directly into one unified **`builds/`** directory.
+  - Added root [build_all.bat](file:///D:/AI-Projects/NGNC-Dashboard/build_all.bat) to build both Desktop (`NGNC-Dashboard-Desktop-vX.Y.Z.exe`) and Android (`NGNC-Dashboard-Android-vX.Y.Z.apk`) in a single command without scattering outputs across multiple folders.
+  - Consolidated existing `v1.8.0` and `v1.8.1` release binaries alongside `v1.8.2` in `builds/`.
+
+---
+
 ## v1.8.1 (2026-11-30) — Direct Universal Live HTTPS NodePort (`203.76.96.218:30443`)
 
 ### Changes
