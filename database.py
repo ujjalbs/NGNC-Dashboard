@@ -2720,6 +2720,22 @@ def _seed_default_ngnc_wa_staff_conn(conn):
     )
 
 
+def _prune_to_core_wa_groups_conn(conn):
+    """One-time cleanup removing all non-NGNC WhatsApp groups, keeping strictly the 3 core NGNC groups."""
+    pruned = conn.execute(
+        "SELECT value FROM wa_settings WHERE key = 'prune_to_core_3_groups_v1'"
+    ).fetchone()
+    if pruned and pruned["value"] == "1":
+        return
+    keep_jids = tuple(j for j, _, _ in DEFAULT_NGNC_WA_GROUPS)
+    placeholders = ",".join("?" for _ in keep_jids)
+    conn.execute(f"DELETE FROM wa_groups WHERE jid NOT IN ({placeholders})", keep_jids)
+    conn.execute(f"DELETE FROM wa_messages WHERE chat_jid NOT IN ({placeholders})", keep_jids)
+    conn.execute(
+        "INSERT OR REPLACE INTO wa_settings (key, value) VALUES ('prune_to_core_3_groups_v1', '1')"
+    )
+
+
 def _ensure_whatsapp_tables(conn):
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS wa_groups (
@@ -2787,10 +2803,11 @@ def _ensure_whatsapp_tables(conn):
     CREATE INDEX IF NOT EXISTS idx_wa_staff_team ON wa_staff(team_slug);
     """)
     _seed_default_ngnc_wa_groups_conn(conn)
+    _prune_to_core_wa_groups_conn(conn)
     _seed_default_ngnc_wa_staff_conn(conn)
 
 
-def db_upsert_wa_groups(groups_list):
+def db_upsert_wa_groups(groups_list, allow_new=False):
     if not groups_list:
         return 0
     now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
@@ -2811,16 +2828,32 @@ def db_upsert_wa_groups(groups_list):
                         "UPDATE wa_groups SET title = ?, participants_count = ?, updated_at = ? WHERE jid = ?",
                         (title, cnt, now_str, jid),
                     )
-                else:
+                    updated += 1
+                elif allow_new:
                     conn.execute(
                         """INSERT INTO wa_groups (jid, title, group_tag, auto_track, participants_count, updated_at)
                            VALUES (?, ?, 'unassigned', 1, ?, ?)""",
                         (jid, title, cnt, now_str),
                     )
-                updated += 1
+                    updated += 1
     finally:
         conn.close()
     return updated
+
+
+def db_prune_wa_groups_to_tagged():
+    """Remove all groups that are unassigned/ignored (keep only tagged NGNC groups and their messages)."""
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            cur = conn.execute(
+                "DELETE FROM wa_groups WHERE group_tag NOT IN ('installation', 'troubleshoot', 'both')"
+            )
+            conn.execute("DELETE FROM wa_messages WHERE chat_jid NOT IN (SELECT jid FROM wa_groups)")
+            return int(cur.rowcount or 0)
+    finally:
+        conn.close()
 
 
 def db_get_wa_groups():
@@ -2893,7 +2926,7 @@ def db_delete_wa_group(jid):
         conn.close()
 
 
-def db_ingest_wa_messages(items, classifier_fn):
+def db_ingest_wa_messages(items, classifier_fn, allow_untracked=False):
     import json as _json
     if not items:
         return 0
@@ -2912,6 +2945,8 @@ def db_ingest_wa_messages(items, classifier_fn):
                 chat_jid = str(item.get("chat_jid") or "").strip()
                 body = str(item.get("body") or "").strip()
                 if not wa_id or not chat_jid or not body:
+                    continue
+                if not allow_untracked and chat_jid not in group_tags:
                     continue
                 chat_title = str(item.get("chat_title") or chat_jid).strip()
                 is_group = 1 if item.get("is_group", chat_jid.endswith("@g.us")) else 0

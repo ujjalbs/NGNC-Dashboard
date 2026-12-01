@@ -2,6 +2,23 @@
 
 ---
 
+## v1.10.5 (2026-12-01) — Strict 3-Group NGNC Filter & Dedicated Troubleshoot Only Menu
+
+### Improvements
+- **Keep Only the 3 Core NGNC WhatsApp Groups (`database.py`, `app.py`, `static/whatsapp/index.html`)**:
+  - Automatically pruned non-NGNC WhatsApp groups (`prune_to_core_3_groups_v1`) so only **`SAT & NGNC`** (`120363047149123050@g.us`), **`NGNC(B2B,Infra)Installation`** (`120363227435886041@g.us`), and **`NGNC(B2B,Infra)Troubleshooting`** (`120363211529202689@g.us`) remain (`3 of 3 groups`).
+  - Prevented Baileys sync (`db_upsert_wa_groups(..., allow_new=False)`) and message ingestion (`db_ingest_wa_messages(..., allow_untracked=False)`) from re-inserting unrelated WhatsApp groups, while still refreshing member counts and titles for tracked NGNC groups and allowing manual additions via **Add**.
+  - Added `POST /api/whatsapp/groups/prune` and **Keep Only Tagged** button in the WhatsApp Groups modal.
+- **Dedicated `Troubleshoot Only` Menu Across All Platforms**:
+  - **Main Dashboard (`static/index.html`, `static/script.js`)**: Added orange **Troubleshoot Only** header button opening `/whatsapp/?domain=troubleshoot` directly alongside **WhatsApp Ops**.
+  - **WhatsApp Ops Top Menu (`static/whatsapp/index.html`, `app.py`)**: Added topbar mode tabs (**All WA Ops**, **Installation Only**, **Troubleshoot Only**) and dedicated `/whatsapp/troubleshoot` & `/whatsapp/installation` routes.
+  - **Desktop Widget (`desktop_app/ngnc_desktop.py`)**: Added **Troubleshoot Only** button in `Full Web` navigation bar.
+- **Versioned Artifacts (`v1.10.5`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.5.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.5.apk`
+
+---
+
 ## v1.10.4 (2026-12-01) — Service Worker Network-First HTML Fix & Crisp Fresh-QR Enforcement
 
 ### Fixes

@@ -3,6 +3,11 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.10.5] - 2026-12-01
+### Changed & Added
+- **Strict 3-Group NGNC Whitelist (`database.py`, `app.py`)**: Pruned all unrelated WhatsApp groups so only `SAT & NGNC`, `NGNC(B2B,Infra)Installation`, and `NGNC(B2B,Infra)Troubleshooting` remain (`3 of 3 groups`), stopped Baileys sync/ingest from auto-adding the other 172 groups, and added `POST /api/whatsapp/groups/prune` + **Keep Only Tagged** UI action.
+- **Separate `Troubleshoot Only` Menu (`static/index.html`, `static/script.js`, `static/whatsapp/index.html`, `desktop_app/ngnc_desktop.py`, `app.py`)**: Added dedicated **Troubleshoot Only** header/nav buttons linking straight to `/whatsapp/?domain=troubleshoot` (`/whatsapp/troubleshoot`), plus topbar **All WA Ops / Installation Only / Troubleshoot Only** switcher tabs.
+
 ## [1.10.4] - 2026-12-01
 ### Fixed
 - **Service Worker & Cache Busting**: Bumped `static/sw.js` to `ngnc-tasks-pwa-v8` with Network-First handling for HTML navigations and `/whatsapp/`, plus `Cache-Control: no-store` in `app.py` so updated WhatsApp UI takes effect immediately.

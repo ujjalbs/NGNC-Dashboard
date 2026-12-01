@@ -178,13 +178,16 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-badge">WA</div>
+      <div id="waBrandBadge" class="brand-badge">WA</div>
       <div>
-        <h1>NGNC WhatsApp Operations</h1>
-        <p>Installation &amp; Troubleshoot Live Inbox (Baileys + NGNC Classifier)</p>
+        <h1 id="waPageTitle">NGNC WhatsApp Operations</h1>
+        <p id="waPageSub">Installation &amp; Troubleshoot Live Inbox (Baileys + NGNC Classifier)</p>
       </div>
     </div>
     <div class="actions">
+      <button id="menuAllOps" class="chip active" onclick="switchTopMenu('relevant')">All WA Ops</button>
+      <button id="menuInstallOnly" class="chip" onclick="switchTopMenu('installation')">Installation Only</button>
+      <button id="menuTshootOnly" class="chip" style="border-color:rgba(249,115,22,0.45);color:#fb923c;" onclick="switchTopMenu('troubleshoot')">Troubleshoot Only</button>
       <span id="connPill" class="status-pill offline"><span class="dot"></span><span id="connText">Checking...</span></span>
       <button id="btnQrModal" class="btn-green">Connect / QR</button>
       <button id="btnGroupsModal" class="btn-primary">WhatsApp Groups (<span id="grpCount">0</span>)</button>
@@ -286,6 +289,7 @@
           <p style="font-size:11px;color:var(--muted);">Add, search, tag or remove NGNC Installation &amp; Troubleshoot groups</p>
         </div>
         <div style="display:flex;gap:6px;">
+          <button id="btnPruneGroups" class="btn-amber" title="Remove any untagged or unrelated groups">Keep Only Tagged</button>
           <button id="btnReloadGroups" class="btn-primary">Load groups from WhatsApp</button>
           <button id="btnCloseGroups">Close</button>
         </div>
@@ -809,12 +813,53 @@
       }
     }
 
+    function switchTopMenu(domainKey, updateUrl = true) {
+      const valid = ['relevant', 'installation', 'troubleshoot', 'all'].includes(domainKey) ? domainKey : 'relevant';
+      state.domain = valid;
+      document.querySelectorAll('.chip[data-domain]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.domain === valid);
+      });
+      const mAll = document.getElementById('menuAllOps');
+      const mInst = document.getElementById('menuInstallOnly');
+      const mTs = document.getElementById('menuTshootOnly');
+      if (mAll && mInst && mTs) {
+        mAll.classList.toggle('active', valid === 'relevant' || valid === 'all');
+        mInst.classList.toggle('active', valid === 'installation');
+        mTs.classList.toggle('active', valid === 'troubleshoot');
+        mTs.style.background = valid === 'troubleshoot' ? '#ea580c' : '';
+        mTs.style.color = valid === 'troubleshoot' ? '#fff' : '#fb923c';
+      }
+      const titleEl = document.getElementById('waPageTitle');
+      const subEl = document.getElementById('waPageSub');
+      const badgeEl = document.getElementById('waBrandBadge');
+      if (valid === 'troubleshoot') {
+        titleEl.textContent = 'NGNC WhatsApp — Troubleshoot Only';
+        subEl.textContent = 'Dedicated NGNC Troubleshoot Live Inbox (LOS, Down, Slow, Ping, OLT Alerts)';
+        badgeEl.textContent = 'TS';
+        badgeEl.style.background = 'linear-gradient(135deg, #f97316, #dc2626)';
+      } else if (valid === 'installation') {
+        titleEl.textContent = 'NGNC WhatsApp — Installation Only';
+        subEl.textContent = 'Dedicated NGNC Installation Live Inbox (New Link, Shifting, OLT Config)';
+        badgeEl.textContent = 'IN';
+        badgeEl.style.background = 'linear-gradient(135deg, #38bdf8, #0284c7)';
+      } else {
+        titleEl.textContent = 'NGNC WhatsApp Operations';
+        subEl.textContent = 'Installation & Troubleshoot Live Inbox (Baileys + NGNC Classifier)';
+        badgeEl.textContent = 'WA';
+        badgeEl.style.background = '';
+      }
+      if (updateUrl && window.history && window.history.replaceState) {
+        const u = new URL(window.location.href);
+        if (valid === 'relevant') u.searchParams.delete('domain');
+        else u.searchParams.set('domain', valid);
+        window.history.replaceState({}, '', u.pathname === '/whatsapp/troubleshoot' ? `/whatsapp/${u.search}` : u.toString());
+      }
+      loadMessages();
+    }
+
     document.querySelectorAll('.chip[data-domain]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.chip[data-domain]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        state.domain = btn.dataset.domain;
-        loadMessages();
+        switchTopMenu(btn.dataset.domain);
       });
     });
 
@@ -899,6 +944,17 @@
       loadGroups(false);
     });
     document.getElementById('btnReloadGroups').addEventListener('click', () => loadGroups(true));
+    document.getElementById('btnPruneGroups').addEventListener('click', async () => {
+      if (!confirm('Remove all untagged/unrelated groups and keep only your tagged NGNC groups?')) return;
+      const res = await fetch('/api/whatsapp/groups/prune', { method: 'POST' });
+      const d = await res.json();
+      if (res.ok && d.ok) {
+        showToast(`Removed ${d.removed || 0} unrelated group(s); keeping tagged NGNC groups only.`);
+        await loadGroups(false);
+        await loadMessages();
+        await loadStatus();
+      }
+    });
     document.getElementById('btnCloseGroups').addEventListener('click', () => {
       document.getElementById('groupsModal').classList.add('hidden');
     });
@@ -1149,9 +1205,18 @@
     document.getElementById('btnRefreshStaffReport').addEventListener('click', loadStaffReport);
 
     (async () => {
+      const pDomain = new URLSearchParams(window.location.search).get('domain');
+      const pathInit = window.location.pathname.endsWith('/troubleshoot')
+        ? 'troubleshoot'
+        : (window.location.pathname.endsWith('/installation') ? 'installation' : '');
+      const initDomain = pDomain || pathInit || 'relevant';
+      if (initDomain !== 'relevant') {
+        switchTopMenu(initDomain, false);
+      } else {
+        await loadMessages();
+      }
       await loadStatus();
       await loadGroups(false);
-      await loadMessages();
       state.timer = setInterval(() => {
         if (state.live) {
           loadStatus();

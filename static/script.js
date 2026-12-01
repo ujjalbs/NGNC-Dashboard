@@ -1131,6 +1131,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // Open Dedicated Troubleshoot Only WhatsApp Menu
+    const btnOpenWaTroubleshoot = document.getElementById('btnOpenWaTroubleshoot');
+    if (btnOpenWaTroubleshoot) {
+        btnOpenWaTroubleshoot.addEventListener('click', () => {
+            window.open('/whatsapp/?domain=troubleshoot', '_blank');
+        });
+    }
+
     // Open Roster Modal
     btnViewRoster.addEventListener('click', () => {
         if (rosterModal) {

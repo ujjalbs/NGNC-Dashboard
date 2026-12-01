@@ -3133,6 +3133,8 @@ def whatsapp_redirect():
 
 
 @app.route("/whatsapp/")
+@app.route("/whatsapp/troubleshoot")
+@app.route("/whatsapp/installation")
 def whatsapp_index():
     resp = send_from_directory("static/whatsapp", "index.html")
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -3295,6 +3297,12 @@ def wa_delete_group(jid):
         return jsonify({"ok": False, "message": "Group JID required."}), 400
     deleted = database.db_delete_wa_group(clean_jid)
     return jsonify({"ok": True, "deleted": bool(deleted), "jid": clean_jid})
+
+
+@app.route("/api/whatsapp/groups/prune", methods=["POST"])
+def wa_prune_groups():
+    removed = database.db_prune_wa_groups_to_tagged()
+    return jsonify({"ok": True, "removed": removed, "groups": database.db_get_wa_groups()})
 
 
 @app.route("/api/whatsapp/staff", methods=["GET", "POST"])

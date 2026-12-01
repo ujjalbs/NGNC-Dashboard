@@ -1994,6 +1994,7 @@ class NGNCDesktopApp(ctk.CTk):
         for lbl, path, col in (
             ("Dashboard", "/", "#0284c7"),
             ("WhatsApp Ops", "/whatsapp/", "#059669"),
+            ("Troubleshoot Only", "/whatsapp/?domain=troubleshoot", "#ea580c"),
             ("Customer Tracker", "/customer-tracker", "#1e293b"),
             ("OLT T-Shoot", "/olt-t-shoot", "#1e293b"),
             ("VLAN Search", "/vlan-search", "#1e293b"),
