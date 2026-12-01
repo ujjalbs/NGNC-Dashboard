@@ -1123,6 +1123,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // Open WhatsApp Installation & Troubleshoot Hub
+    const btnOpenWhatsApp = document.getElementById('btnOpenWhatsApp');
+    if (btnOpenWhatsApp) {
+        btnOpenWhatsApp.addEventListener('click', () => {
+            window.open('/whatsapp/', '_blank');
+        });
+    }
+
     // Open Roster Modal
     btnViewRoster.addEventListener('click', () => {
         if (rosterModal) {

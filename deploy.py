@@ -43,7 +43,7 @@ def sftp_upload_dir(sftp, local_dir, remote_dir, uploaded_files=None):
         uploaded_files = []
     sftp_mkdir_safe(sftp, remote_dir)
     for entry in os.listdir(local_dir):
-        if entry in ['.git', '__pycache__', 'node_modules', 'venv', '.tools', 'desktop_app', 'android_app', 'deploy.py', 'deploy.log', 'run.bat', 'test_app.py', 'connect-server.bat', 'deploy-server.bat', 'ssh-server.bat', '.ngnc_secret', '.agents', '.system_generated', 'task.md', 'walkthrough.md', 'implementation_plan.md', 'PulseTrace.exe', 'ping-monitor.exe', 'Ping-monitor.zip', 'server.log', 'server.err.log', 'app.log', 'app_ssl.log', 'app.err.log', 'app.pid', 'ping-monitor.pid', 'tasks.db-wal', 'tasks.db-shm', 'ncss_tasks.db-wal', 'ncss_tasks.db-shm', 'projects.db-wal', 'projects.db-shm', 'duty_roster.db-wal', 'duty_roster.db-shm', 'engineer_breaks.db-wal', 'engineer_breaks.db-shm', 'backups', 'VLAN Search.exe_extracted', 'extracted_vlan_search'] or entry.endswith(('.exe', '.pid', '.apk', '.db-wal', '.db-shm')) or entry.startswith('VLAN Search'):
+        if entry in ['.git', '__pycache__', 'node_modules', 'auth_state', 'venv', '.tools', 'desktop_app', 'android_app', 'builds', 'deploy.py', 'deploy.log', 'run.bat', 'test_app.py', 'connect-server.bat', 'deploy-server.bat', 'ssh-server.bat', '.ngnc_secret', '.agents', '.system_generated', 'task.md', 'walkthrough.md', 'implementation_plan.md', 'PulseTrace.exe', 'ping-monitor.exe', 'Ping-monitor.zip', 'server.log', 'server.err.log', 'bridge.log', 'bridge.err.log', 'lid_map.json', 'app.log', 'app_ssl.log', 'app.err.log', 'app.pid', 'ping-monitor.pid', 'wa-bridge.pid', 'tasks.db-wal', 'tasks.db-shm', 'ncss_tasks.db-wal', 'ncss_tasks.db-shm', 'projects.db-wal', 'projects.db-shm', 'duty_roster.db-wal', 'duty_roster.db-shm', 'engineer_breaks.db-wal', 'engineer_breaks.db-shm', 'whatsapp_ops.db-wal', 'whatsapp_ops.db-shm', 'backups', 'VLAN Search.exe_extracted', 'extracted_vlan_search'] or entry.endswith(('.exe', '.pid', '.apk', '.db-wal', '.db-shm')) or entry.startswith('VLAN Search'):
             continue
         local_path = os.path.join(local_dir, entry)
         remote_path = remote_dir + '/' + entry
@@ -51,7 +51,7 @@ def sftp_upload_dir(sftp, local_dir, remote_dir, uploaded_files=None):
         if os.path.isdir(local_path):
             sftp_upload_dir(sftp, local_path, remote_path, uploaded_files)
         else:
-            if entry in ['tasks.xlsx', 'tasks.db', 'ncss_tasks.db', 'projects.db', 'duty_roster.db', 'engineer_breaks.db', 'customer_tracker_data.json']:
+            if entry in ['tasks.xlsx', 'tasks.db', 'ncss_tasks.db', 'projects.db', 'duty_roster.db', 'engineer_breaks.db', 'whatsapp_ops.db', 'customer_tracker_data.json']:
                 try:
                     sftp.stat(remote_path)
                     print(f"--> Skipping upload of {entry} (remote database already exists and will be preserved)")
@@ -130,17 +130,41 @@ def main():
             # Install npm dependencies for ping-monitor if needed
             print("Checking ping-monitor dependencies on remote host...")
             run_remote_command(ssh, f"cd {remote_dir}/ping-monitor && npm install --omit=dev")
+
+            # Ensure portable Node 22+ is available for whatsapp-bridge (@whiskeysockets/baileys requires Node >=20)
+            print("Ensuring Node 22 runtime and dependencies for whatsapp-bridge...")
+            node22_cmd = (
+                f"mkdir -p {remote_dir}/.tools && "
+                f"if [ ! -x {remote_dir}/.tools/node/bin/node ]; then "
+                "curl -fsSL https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz -o /tmp/node22.tar.xz && "
+                f"rm -rf {remote_dir}/.tools/node && mkdir -p {remote_dir}/.tools/node && "
+                f"tar -xJf /tmp/node22.tar.xz -C {remote_dir}/.tools/node --strip-components=1 && rm -f /tmp/node22.tar.xz; "
+                "fi && "
+                f"export PATH={remote_dir}/.tools/node/bin:$PATH && "
+                f"cd {remote_dir}/whatsapp-bridge && npm install --omit=dev"
+            )
+            run_remote_command(ssh, node22_cmd)
             
-            # Write start.sh helper script (HTTP on 9000 for upstream proxy + Self-Signed HTTPS on 9443)
+            # Write start.sh helper script (HTTP on 9000 for upstream proxy + Self-Signed HTTPS on 9443 + WA Bridge on 3050)
             start_script = (
                 "#!/bin/bash\n"
-                "echo 'Stopping any existing Task Manager & PulseTrace processes...'\n"
+                "echo 'Stopping any existing Task Manager, PulseTrace & WhatsApp Bridge processes...'\n"
                 "pkill -f 'python3 /home/subrata/task-manager/app.py' 2>/dev/null || true\n"
                 "pkill -f 'gunicorn' 2>/dev/null || true\n"
                 "pkill -f 'node server.js' 2>/dev/null || true\n"
-                "sleep 2\n"
+                "pkill -f '/home/subrata/task-manager/.tools/node/bin/node server.js' 2>/dev/null || true\n"
+                "for i in $(seq 1 15); do\n"
+                "  if ! ss -tln 2>/dev/null | grep -qE ':(9000|9443|3000|3050)\\b'; then break; fi\n"
+                "  sleep 1\n"
+                "done\n"
+                "pkill -9 -f 'gunicorn' 2>/dev/null || true\n"
+                "sleep 1\n"
                 "echo 'Starting PulseTrace diagnostic daemon on port 3000...'\n"
                 "cd /home/subrata/task-manager/ping-monitor && setsid node server.js </dev/null >/home/subrata/task-manager/ping-monitor/server.log 2>&1 &\n"
+                "echo 'Starting NGNC WhatsApp Bridge (Baileys) on port 3050...'\n"
+                "if [ -x /home/subrata/task-manager/.tools/node/bin/node ]; then\n"
+                "  cd /home/subrata/task-manager/whatsapp-bridge && NGNC_FLASK_URL=http://127.0.0.1:9000 setsid /home/subrata/task-manager/.tools/node/bin/node server.js </dev/null >/home/subrata/task-manager/whatsapp-bridge/bridge.log 2>&1 &\n"
+                "fi\n"
                 "cd /home/subrata/task-manager\n"
                 "echo 'Starting Task Manager HTTP (4 workers, 2 threads) on port 9000...'\n"
                 "setsid python3 -m gunicorn --workers=4 --threads=2 --bind=0.0.0.0:9000 app:app </dev/null >/home/subrata/task-manager/app.log 2>&1 &\n"

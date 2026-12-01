@@ -612,6 +612,37 @@ class ApiClient:
             raise RuntimeError(data.get("message") or "Failed to end break")
         return data
 
+    def get_whatsapp_status(self):
+        r = self._request("GET", "/api/whatsapp/status")
+        if not r.ok:
+            raise RuntimeError(f"WhatsApp status error ({r.status_code})")
+        return self._safe_json(r)
+
+    def get_whatsapp_messages(self, domain="relevant", search="", hours=72, only_unlinked=False, limit=60):
+        params = {
+            "domain": domain,
+            "hours": str(hours),
+            "unlinked": "1" if only_unlinked else "0",
+            "limit": str(limit),
+        }
+        if search:
+            params["q"] = search
+        r = self._request("GET", "/api/whatsapp/messages", params=params)
+        if not r.ok:
+            raise RuntimeError(f"WhatsApp messages error ({r.status_code})")
+        return self._safe_json(r)
+
+    def create_task_from_whatsapp(self, msg_id, owner_name, status="In Progress"):
+        r = self._request(
+            "POST",
+            f"/api/whatsapp/messages/{int(msg_id)}/create-task",
+            json={"owner": owner_name, "status": status},
+        )
+        data = self._safe_json(r)
+        if not r.ok or not data.get("ok"):
+            raise RuntimeError(data.get("message") or "Failed to create task from WhatsApp")
+        return data
+
 
 class NGNCDesktopApp(ctk.CTk):
     def __init__(self):
@@ -632,6 +663,9 @@ class NGNCDesktopApp(ctk.CTk):
         self.current_user = None
         self.duty_status = None
         self.all_tasks = []
+        self.wa_status_data = None
+        self.wa_messages = []
+        self._wa_domain_filter = "relevant"
         self.active_break = None
         self._break_extra_sec = 0
         self._selected_supervisor_eng = None
@@ -1626,17 +1660,19 @@ class NGNCDesktopApp(ctk.CTk):
 
         self._update_toolbar_buttons()
 
-        # Reorganized Tabbed Area (Compact + Full Web View)
+        # Reorganized Tabbed Area (Compact + WhatsApp + Full Web View)
         self.tabview = ctk.CTkTabview(self, command=self._on_tab_change)
         self.tabview.pack(fill="both", expand=True, padx=8, pady=(2, 8))
         self.tab_quick = self.tabview.add("Quick")
         self.tab_supervisor = self.tabview.add("Supervisor")
         self.tab_breaks = self.tabview.add("Breaks")
+        self.tab_wa = self.tabview.add("WhatsApp")
         self.tab_web = self.tabview.add("Full Web")
 
         self._build_quick_tab()
         self._build_supervisor_tab()
         self._build_breaks_tab()
+        self._build_whatsapp_tab()
         self._build_web_tab()
 
     def _build_quick_tab(self):
@@ -1854,12 +1890,87 @@ class NGNCDesktopApp(ctk.CTk):
         self.break_cats_scroll = ctk.CTkScrollableFrame(self.tab_breaks, fg_color="transparent")
         self.break_cats_scroll.pack(fill="both", expand=True)
 
+    def _build_whatsapp_tab(self):
+        top = ctk.CTkFrame(self.tab_wa, corner_radius=8, fg_color="#0f172a")
+        top.pack(fill="x", pady=(2, 6))
+
+        self.wa_conn_lbl = ctk.CTkLabel(
+            top, text="WA: Checking...", font=ctk.CTkFont(size=11, weight="bold"), text_color="#94a3b8"
+        )
+        self.wa_conn_lbl.pack(side="left", padx=10, pady=7)
+
+        ctk.CTkButton(
+            top,
+            text="QR / Manage",
+            width=84,
+            height=24,
+            font=ctk.CTkFont(size=10, weight="bold"),
+            fg_color="#059669",
+            hover_color="#047857",
+            text_color="#ffffff",
+            command=lambda: self._navigate_webview("/whatsapp/"),
+        ).pack(side="right", padx=(4, 8), pady=6)
+
+        self.wa_counts_lbl = ctk.CTkLabel(
+            top, text="Inst:0 | TS:0", font=ctk.CTkFont(size=10, weight="bold"), text_color="#38bdf8"
+        )
+        self.wa_counts_lbl.pack(side="right", padx=6, pady=7)
+
+        frow = ctk.CTkFrame(self.tab_wa, fg_color="transparent")
+        frow.pack(fill="x", pady=(0, 4))
+        self.wa_filter_btns = {}
+        for dkey, dlbl in [("relevant", "All Relevant"), ("installation", "Install"), ("troubleshoot", "T-Shoot"), ("all", "All Msg")]:
+            b = ctk.CTkButton(
+                frow,
+                text=dlbl,
+                height=25,
+                width=74,
+                font=ctk.CTkFont(size=10, weight="bold"),
+                fg_color="#0284c7" if dkey == "relevant" else "#1e293b",
+                hover_color="#0369a1",
+                text_color="#ffffff",
+                command=lambda dk=dkey: self._set_wa_filter(dk),
+            )
+            b.pack(side="left", padx=2)
+            self.wa_filter_btns[dkey] = b
+
+        self.wa_search_entry = ctk.CTkEntry(self.tab_wa, height=28, placeholder_text="Search CR#, ID, OLT, VLAN, group...")
+        self.wa_search_entry.pack(fill="x", pady=(2, 6))
+        self.wa_search_entry.bind("<Return>", lambda _e: self._refresh_all())
+        self.wa_search_entry.bind("<KeyRelease>", lambda _e: self._render_whatsapp_tab())
+
+        self.wa_scroll = ctk.CTkScrollableFrame(self.tab_wa, fg_color="transparent")
+        self.wa_scroll.pack(fill="both", expand=True)
+
+    def _set_wa_filter(self, domain_key):
+        self._wa_domain_filter = domain_key
+        for k, b in self.wa_filter_btns.items():
+            b.configure(fg_color="#0284c7" if k == domain_key else "#1e293b")
+        self._refresh_all()
+
+    def _create_task_from_wa(self, msg_id):
+        if not self.current_user:
+            return
+        owner = self.current_user["name"]
+
+        def do():
+            return self.api.create_task_from_whatsapp(msg_id, owner, status="In Progress")
+
+        def ok(res):
+            t = res.get("task") or {}
+            tid = t.get("id") or res.get("task_id")
+            self.set_toast(f"Created {tid} from WhatsApp #{msg_id}")
+            self._refresh_all()
+
+        self.run_async(do, ok)
+
     def _build_web_tab(self):
         nav = ctk.CTkFrame(self.tab_web, corner_radius=8, fg_color="#0f172a")
         nav.pack(fill="x", pady=(2, 6))
 
         for lbl, path, col in (
             ("Dashboard", "/", "#0284c7"),
+            ("WhatsApp Ops", "/whatsapp/", "#059669"),
             ("Customer Tracker", "/customer-tracker", "#1e293b"),
             ("OLT T-Shoot", "/olt-t-shoot", "#1e293b"),
             ("VLAN Search", "/vlan-search", "#1e293b"),
@@ -2103,14 +2214,27 @@ class NGNCDesktopApp(ctk.CTk):
             hb = self.api.heartbeat(uname)
             duty = self.api.get_duty_status(uname)
             tasks = self.api.get_tasks()
-            return hb, duty, tasks
+            wa_stat = None
+            wa_msgs = None
+            try:
+                wa_stat = self.api.get_whatsapp_status()
+                wa_msgs = self.api.get_whatsapp_messages(domain=self._wa_domain_filter, limit=60)
+            except UnauthorizedError:
+                raise
+            except Exception:
+                pass
+            return hb, duty, tasks, wa_stat, wa_msgs
 
         def ok(res):
-            hb, duty, tasks = res
+            hb, duty, tasks, wa_stat, wa_msgs = res
             self.active_break = hb.get("active_break")
             self._break_extra_sec = 0
             self.duty_status = duty
             self.all_tasks = tasks
+            if wa_stat is not None:
+                self.wa_status_data = wa_stat
+            if wa_msgs is not None:
+                self.wa_messages = wa_msgs.get("messages", [])
             self._render_all()
 
         self.run_async(do, ok)
@@ -2189,6 +2313,115 @@ class NGNCDesktopApp(ctk.CTk):
         self._render_my_tasks()
         self._render_duty_dashboard()
         self._render_breaks_tab()
+        self._render_whatsapp_tab()
+
+    def _render_whatsapp_tab(self):
+        if not hasattr(self, "wa_scroll"):
+            return
+        if self.wa_status_data:
+            b = self.wa_status_data.get("bridge", {})
+            st = self.wa_status_data.get("stats", {})
+            bst = b.get("status", "offline")
+            if bst == "connected":
+                self.wa_conn_lbl.configure(text=f"WA Connected ({b.get('phone') or 'OK'})", text_color="#34d399")
+            elif bst == "connecting":
+                self.wa_conn_lbl.configure(
+                    text="WA QR Ready (Click QR)" if b.get("qrAvailable") else "WA Connecting...",
+                    text_color="#38bdf8",
+                )
+            else:
+                self.wa_conn_lbl.configure(text=f"WA: {bst}", text_color="#f87171")
+            self.wa_counts_lbl.configure(
+                text=f"Inst:{st.get('today_installation', 0)} | TS:{st.get('today_troubleshoot', 0)} | Act:{st.get('unlinked_actionable', 0)}"
+            )
+
+        for w in self.wa_scroll.winfo_children():
+            w.destroy()
+
+        q = self.wa_search_entry.get().strip().lower() if hasattr(self, "wa_search_entry") else ""
+        items = self.wa_messages or []
+        if q:
+            items = [
+                m for m in items
+                if q in (m.get("body") or "").lower()
+                or q in (m.get("chat_title") or "").lower()
+                or q in (m.get("sender_name") or "").lower()
+                or q in " ".join(m.get("extracted_ids") or []).lower()
+            ]
+        if not items:
+            ctk.CTkLabel(
+                self.wa_scroll,
+                text="No NGNC Installation/Troubleshoot WhatsApp messages yet.\nClick 'QR / Manage' to pair WhatsApp & tag groups.",
+                font=ctk.CTkFont(size=11),
+                text_color="#94a3b8",
+                justify="center",
+            ).pack(pady=18)
+            return
+
+        for m in items[:40]:
+            dom = m.get("ngnc_domain", "general")
+            border_col = "#38bdf8" if dom == "installation" else ("#f97316" if dom == "troubleshoot" else "#334155")
+            card = ctk.CTkFrame(self.wa_scroll, corner_radius=8, fg_color="#0f172a", border_width=1, border_color=border_col)
+            card.pack(fill="x", pady=4)
+
+            top_r = ctk.CTkFrame(card, fg_color="transparent")
+            top_r.pack(fill="x", padx=8, pady=(6, 2))
+            badge_txt = "INSTALL" if dom == "installation" else ("T-SHOOT" if dom == "troubleshoot" else "GENERAL")
+            ctk.CTkLabel(
+                top_r,
+                text=f"[{badge_txt}] {m.get('category_label', '')}",
+                font=ctk.CTkFont(size=10, weight="bold"),
+                text_color=border_col,
+            ).pack(side="left")
+            ctk.CTkLabel(
+                top_r,
+                text=(m.get("created_at") or "").split(" ")[-1],
+                font=ctk.CTkFont(size=10),
+                text_color="#94a3b8",
+            ).pack(side="right")
+
+            ids = m.get("extracted_ids") or []
+            id_line = f" | IDs: {', '.join(ids[:3])}" if ids else ""
+            ctk.CTkLabel(
+                card,
+                text=f"{m.get('chat_title', '')} · {m.get('sender_name') or m.get('sender_phone') or ''}{id_line}",
+                font=ctk.CTkFont(size=10, weight="bold"),
+                text_color="#cbd5e1",
+                anchor="w",
+            ).pack(fill="x", padx=8)
+
+            ctk.CTkLabel(
+                card,
+                text=(m.get("body") or "")[:240],
+                font=ctk.CTkFont(size=11),
+                text_color="#f8fafc",
+                wraplength=390,
+                justify="left",
+                anchor="w",
+            ).pack(fill="x", padx=8, pady=(2, 4))
+
+            foot = ctk.CTkFrame(card, fg_color="transparent")
+            foot.pack(fill="x", padx=8, pady=(0, 6))
+            linked = m.get("linked_task_id") or ""
+            if linked:
+                ctk.CTkLabel(
+                    foot,
+                    text=f"Task Linked: {linked}",
+                    font=ctk.CTkFont(size=10, weight="bold"),
+                    text_color="#a855f7",
+                ).pack(side="left")
+            else:
+                ctk.CTkButton(
+                    foot,
+                    text="+ Start Task",
+                    width=84,
+                    height=24,
+                    font=ctk.CTkFont(size=10, weight="bold"),
+                    fg_color="#059669",
+                    hover_color="#047857",
+                    text_color="#ffffff",
+                    command=lambda mid=m["id"]: self._create_task_from_wa(mid),
+                ).pack(side="right")
 
     def _render_my_tasks(self):
         for w in self.my_tasks_container.winfo_children():

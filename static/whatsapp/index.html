@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NGNC WhatsApp Operations — Installation &amp; Troubleshoot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    if (window.location.pathname === '/whatsapp') {
+      window.location.replace('/whatsapp/' + window.location.search + window.location.hash);
+    }
+    (function () {
+      const _origFetch = window.fetch.bind(window);
+      window.fetch = function (input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.startsWith('/api/') || url.includes('/api/')) {
+          const token = localStorage.getItem('ngncAuthToken');
+          if (token) {
+            init = init ? Object.assign({}, init) : {};
+            const headers = new Headers(init.headers || (typeof input !== 'string' && input.headers) || {});
+            if (!headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + token);
+            init.headers = headers;
+          }
+        }
+        return _origFetch(input, init).then((res) => {
+          if (res.status === 401 && url.includes('/api/')) {
+            document.getElementById('authNotice')?.classList.remove('hidden');
+          }
+          return res;
+        });
+      };
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #070b14;
+      --surface: #0f172a;
+      --card: #131c31;
+      --border: #24324d;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --sky: #38bdf8;
+      --emerald: #10b981;
+      --orange: #f97316;
+      --red: #ef4444;
+      --violet: #a855f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .hidden { display: none !important; }
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-badge {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      display: grid; place-items: center; color: #34d399; font-weight: 800; font-size: 14px;
+    }
+    .brand h1 { font-size: 16px; font-weight: 800; }
+    .brand p { font-size: 11px; color: var(--muted); }
+    .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      border: 1px solid var(--border); background: #1e293b; color: #cbd5e1;
+    }
+    .status-pill.connected { background: rgba(16,185,129,0.16); border-color: rgba(16,185,129,0.45); color: #34d399; }
+    .status-pill.connecting { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: #38bdf8; }
+    .status-pill.offline { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.4); color: #f87171; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    button, select, input {
+      font-family: inherit; font-size: 12px; color: var(--text);
+      background: #172238; border: 1px solid var(--border); border-radius: 8px;
+      padding: 7px 11px; outline: none;
+    }
+    button { cursor: pointer; font-weight: 700; transition: 0.15s ease; }
+    button:hover { border-color: var(--sky); }
+    .btn-primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+    .btn-primary:hover { background: #0369a1; }
+    .btn-green { background: #059669; border-color: #10b981; color: #fff; }
+    .btn-green:hover { background: #047857; }
+    .btn-amber { background: #c2410c; border-color: #f97316; color: #fff; }
+    .btn-danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 16px 20px 36px; }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .kpi-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+    .kpi-val { font-size: 26px; font-weight: 800; margin-top: 2px; }
+
+    .toolbar {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      margin-bottom: 14px;
+    }
+    .chip { background: #18233a; color: #cbd5e1; padding: 6px 12px; border-radius: 999px; font-size: 12px; }
+    .chip.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+
+    .feed { display: flex; flex-direction: column; gap: 10px; }
+    .msg-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; border-left: 4px solid #334155;
+    }
+    .msg-card.installation { border-left-color: var(--sky); }
+    .msg-card.troubleshoot { border-left-color: var(--orange); }
+    .msg-head {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 6px;
+    }
+    .msg-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+    .tag {
+      font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px;
+      padding: 2px 7px; border-radius: 6px; border: 1px solid transparent;
+    }
+    .tag-inst { background: rgba(56,189,248,0.16); color: #38bdf8; border-color: rgba(56,189,248,0.35); }
+    .tag-ts { background: rgba(249,115,22,0.16); color: #fb923c; border-color: rgba(249,115,22,0.35); }
+    .tag-cat { background: rgba(148,163,184,0.12); color: #cbd5e1; border-color: rgba(148,163,184,0.25); }
+    .tag-id { font-family: 'JetBrains Mono', monospace; background: rgba(16,185,129,0.15); color: #34d399; border-color: rgba(16,185,129,0.35); }
+    .tag-task { font-family: 'JetBrains Mono', monospace; background: rgba(168,85,247,0.18); color: #d8b4fe; border-color: rgba(168,85,247,0.4); }
+    .tag-res { background: rgba(34,197,94,0.16); color: #4ade80; border-color: rgba(34,197,94,0.35); }
+    .msg-body {
+      font-size: 14px; line-height: 1.48; color: #f8fafc; white-space: pre-wrap; word-break: break-word;
+      margin: 6px 0 8px;
+    }
+    .msg-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      font-size: 11px; color: var(--muted);
+    }
+    .msg-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+    .msg-btns button { padding: 4px 10px; font-size: 11px; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(4px);
+      display: grid; place-items: center; z-index: 60; padding: 16px;
+    }
+    .modal {
+      width: 100%; max-width: 720px; max-height: 88vh; overflow: auto;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px;
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .qr-box {
+      background: #fff; border-radius: 12px; padding: 14px; display: inline-block; margin: 10px auto;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); font-size: 12px; }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .banner-err {
+      background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.4);
+      color: #fca5a5; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">WA</div>
+      <div>
+        <h1>NGNC WhatsApp Operations</h1>
+        <p>Installation &amp; Troubleshoot Live Inbox (Baileys + NGNC Classifier)</p>
+      </div>
+    </div>
+    <div class="actions">
+      <span id="connPill" class="status-pill offline"><span class="dot"></span><span id="connText">Checking...</span></span>
+      <button id="btnQrModal" class="btn-green">Connect / QR</button>
+      <button id="btnGroupsModal" class="btn-primary">Tag Groups (<span id="grpCount">0</span>)</button>
+      <button id="btnSyncNow">Sync Groups</button>
+      <button id="btnLiveToggle" class="btn-green">Live 5s: ON</button>
+      <button onclick="window.location.href='/'">Main Dashboard</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="authNotice" class="banner-err hidden">
+      Authentication required. Please <a href="/" style="color:#38bdf8;font-weight:700;">sign in on the main dashboard</a> first.
+    </div>
+    <div id="toastBar" class="banner-err hidden" style="background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.4);color:#6ee7b7;"></div>
+
+    <section class="kpi-grid">
+      <div class="kpi"><div class="kpi-lbl">Today Relevant</div><div class="kpi-val" id="kpiRelevant" style="color:#38bdf8;">0</div></div>
+      <div class="kpi"><div class="kpi-lbl">Installation</div><div class="kpi-val" id="kpiInstall" style="color:#34d399;">0</div></div>
+      <div class="kpi"><div class="kpi-lbl">Troubleshoot</div><div class="kpi-val" id="kpiTshoot" style="color:#fb923c;">0</div></div>
+      <div class="kpi"><div class="kpi-lbl">Needs Task Link</div><div class="kpi-val" id="kpiUnlinked" style="color:#f87171;">0</div></div>
+      <div class="kpi"><div class="kpi-lbl">Tagged Groups</div><div class="kpi-val" id="kpiGroups" style="color:#c084fc;">0</div></div>
+    </section>
+
+    <section class="toolbar">
+      <button class="chip active" data-domain="relevant">Installation &amp; T-Shoot</button>
+      <button class="chip" data-domain="installation">Installation Only</button>
+      <button class="chip" data-domain="troubleshoot">Troubleshoot Only</button>
+      <button class="chip" data-domain="all">All Messages</button>
+
+      <select id="groupFilter" style="max-width:230px;">
+        <option value="">All Active Groups</option>
+      </select>
+      <select id="hoursFilter">
+        <option value="24">Last 24h</option>
+        <option value="72" selected>Last 72h</option>
+        <option value="168">Last 7 Days</option>
+        <option value="720">Last 30 Days</option>
+      </select>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+        <input type="checkbox" id="unlinkedOnly"> Unlinked Only
+      </label>
+      <input id="searchBox" placeholder="Search CR#, Client ID, OLT, VLAN, message..." style="flex:1;min-width:210px;">
+      <button id="btnRefreshFeed" class="btn-primary">Refresh</button>
+    </section>
+
+    <section id="feedContainer" class="feed">
+      <div class="msg-card" style="text-align:center;color:var(--muted);padding:28px;">
+        Loading NGNC Installation &amp; Troubleshoot WhatsApp feed...
+      </div>
+    </section>
+  </main>
+
+  <!-- QR & Session Modal -->
+  <div id="qrModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:460px;text-align:center;">
+      <div class="modal-head">
+        <h3>WhatsApp Device Linking</h3>
+        <button id="btnCloseQr">Close</button>
+      </div>
+      <p id="qrStatusDesc" style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+        Open WhatsApp on phone -> Linked Devices -> Link a Device -> Scan QR
+      </p>
+      <div id="qrImageWrap" class="hidden">
+        <div class="qr-box"><img id="qrImage" src="" alt="WhatsApp QR" style="width:240px;height:240px;display:block;"></div>
+      </div>
+      <div id="qrEmptyMsg" style="padding:20px;color:#94a3b8;font-size:12px;">Click "Connect / Generate QR" to pair WhatsApp Web.</div>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
+        <button id="btnStartConnect" class="btn-green">Connect / Generate QR</button>
+        <button id="btnDisconnectSession" class="btn-amber">Disconnect</button>
+        <button id="btnLogoutSession" class="btn-danger">Unlink Device (Admin)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Group Classifier Modal -->
+  <div id="groupsModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <h3>Classify WhatsApp Groups</h3>
+          <p style="font-size:11px;color:var(--muted);">Tag your NGNC Installation &amp; Troubleshoot groups or ignore unrelated chats</p>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button id="btnReloadGroups" class="btn-primary">Reload Live Groups</button>
+          <button id="btnCloseGroups">Close</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Group Name</th>
+            <th>Members</th>
+            <th>Msgs (Relevant)</th>
+            <th>NGNC Tag</th>
+          </tr>
+        </thead>
+        <tbody id="groupsTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      domain: 'relevant',
+      live: true,
+      timer: null,
+      qrTimer: null,
+      groups: [],
+    };
+
+    const currentUser = (() => {
+      try { return JSON.parse(localStorage.getItem('currentUser') || 'null'); } catch (_) { return null; }
+    })();
+
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById('toastBar');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      el.style.background = isErr ? 'rgba(239,68,68,0.16)' : 'rgba(16,185,129,0.14)';
+      el.style.borderColor = isErr ? 'rgba(239,68,68,0.45)' : 'rgba(16,185,129,0.4)';
+      el.style.color = isErr ? '#fca5a5' : '#6ee7b7';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 5000);
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch('/api/whatsapp/status');
+        if (!res.ok) return;
+        const data = await res.json();
+        const b = data.bridge || {};
+        const st = data.stats || {};
+        document.getElementById('kpiRelevant').textContent = st.today_relevant ?? 0;
+        document.getElementById('kpiInstall').textContent = st.today_installation ?? 0;
+        document.getElementById('kpiTshoot').textContent = st.today_troubleshoot ?? 0;
+        document.getElementById('kpiUnlinked').textContent = st.unlinked_actionable ?? 0;
+        document.getElementById('kpiGroups').textContent = `${st.tagged_groups ?? 0}/${st.total_groups ?? 0}`;
+        document.getElementById('grpCount').textContent = st.total_groups ?? 0;
+
+        const pill = document.getElementById('connPill');
+        const txt = document.getElementById('connText');
+        pill.className = 'status-pill ' + (b.status === 'connected' ? 'connected' : (b.status === 'connecting' ? 'connecting' : 'offline'));
+        if (b.status === 'connected') {
+          txt.textContent = `Connected${b.phone ? ' · +' + b.phone : ''}`;
+        } else if (b.status === 'connecting') {
+          txt.textContent = b.qrAvailable ? 'QR Ready — Scan to Link' : 'Connecting...';
+        } else if (b.status === 'bridge_offline') {
+          txt.textContent = 'Bridge Offline (Port 3050)';
+        } else {
+          txt.textContent = b.status || 'Disconnected';
+        }
+      } catch (_) {}
+    }
+
+    async function loadMessages() {
+      const chatJid = document.getElementById('groupFilter').value;
+      const hours = document.getElementById('hoursFilter').value;
+      const unlinked = document.getElementById('unlinkedOnly').checked ? '1' : '0';
+      const q = document.getElementById('searchBox').value.trim();
+      const qs = new URLSearchParams({ domain: state.domain, hours, unlinked, limit: '150' });
+      if (chatJid) qs.set('chat_jid', chatJid);
+      if (q) qs.set('q', q);
+
+      const res = await fetch('/api/whatsapp/messages?' + qs.toString());
+      if (!res.ok) return;
+      const data = await res.json();
+      renderMessages(data.messages || []);
+    }
+
+    function renderMessages(list) {
+      const el = document.getElementById('feedContainer');
+      if (!list.length) {
+        el.innerHTML = `<div class="msg-card" style="text-align:center;color:var(--muted);padding:28px;">
+          No matching NGNC Installation or Troubleshoot WhatsApp messages in this filter window.
+        </div>`;
+        return;
+      }
+      el.innerHTML = list.map((m) => {
+        const isInst = m.ngnc_domain === 'installation';
+        const domBadge = isInst
+          ? `<span class="tag tag-inst">INSTALLATION</span>`
+          : (m.ngnc_domain === 'troubleshoot' ? `<span class="tag tag-ts">TROUBLESHOOT</span>` : `<span class="tag tag-cat">GENERAL</span>`);
+        const idsHtml = (m.extracted_ids || []).map((id) => `<span class="tag tag-id">ID: ${esc(id)}</span>`).join(' ');
+        const meta = m.extracted_meta || {};
+        const metaHtml = [
+          meta.vlan ? `<span class="tag tag-cat">VLAN ${esc(meta.vlan)}</span>` : '',
+          meta.device ? `<span class="tag tag-cat">${esc(meta.device)}</span>` : '',
+          meta.power ? `<span class="tag tag-cat">${esc(meta.power)}</span>` : '',
+        ].join(' ');
+        const resHtml = m.is_resolution ? `<span class="tag tag-res">Solved/Update</span>` : '';
+        const linkedHtml = m.linked_task_id
+          ? `<span class="tag tag-task">Linked: ${esc(m.linked_task_id)}</span>`
+          : `<button class="btn-green" onclick="createTaskFromMsg(${m.id}, 'In Progress')">+ Start Task</button>
+             <button onclick="createTaskFromMsg(${m.id}, 'Pending')">+ Pending</button>`;
+        const who = m.direction === 'out'
+          ? `You -> ${esc(m.chat_title)}`
+          : `${esc(m.sender_name || m.sender_phone || 'Member')}${m.sender_phone ? ' (' + esc(m.sender_phone) + ')' : ''}`;
+        return `
+          <article class="msg-card ${esc(m.ngnc_domain)}">
+            <div class="msg-head">
+              <div class="msg-meta">
+                ${domBadge}
+                <span class="tag tag-cat">${esc(m.category_label || m.issue_category)}</span>
+                <strong style="color:#e2e8f0;">${esc(m.chat_title)}</strong>
+                ${idsHtml} ${metaHtml} ${resHtml}
+              </div>
+              <span style="font-size:11px;color:var(--muted);">${esc(m.created_at)}</span>
+            </div>
+            <div class="msg-body">${esc(m.body)}</div>
+            <div class="msg-foot">
+              <span>From: <strong style="color:#cbd5e1;">${who}</strong></span>
+              <div class="msg-btns">
+                ${linkedHtml}
+                <button onclick="replyToWa('${esc(m.chat_jid)}', '${esc(m.chat_title)}')">Reply in WA</button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    async function createTaskFromMsg(msgId, status) {
+      const owner = currentUser?.name || '';
+      const res = await fetch(`/api/whatsapp/messages/${msgId}/create-task`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner, status }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.message || 'Failed to create task', true);
+        return;
+      }
+      const tid = data.task ? data.task.id : data.task_id;
+      showToast(`NGNC Task ${tid} (${status}) created and linked!`);
+      loadMessages();
+      loadStatus();
+    }
+
+    async function replyToWa(jid, title) {
+      const text = prompt(`Reply to WhatsApp chat "${title}":`);
+      if (!text || !text.trim()) return;
+      const res = await fetch('/api/whatsapp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid, text: text.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.error || data.message || 'Send failed', true);
+        return;
+      }
+      showToast(`Sent reply to ${title}`);
+      loadMessages();
+    }
+
+    async function loadGroups(refresh = false) {
+      const res = await fetch(`/api/whatsapp/groups?refresh=${refresh ? '1' : '0'}`);
+      const data = await res.json();
+      state.groups = data.groups || [];
+      if (data.bridge_error && refresh) showToast(data.bridge_error, true);
+
+      const sel = document.getElementById('groupFilter');
+      const cur = sel.value;
+      sel.innerHTML = `<option value="">All Active Groups</option>` + state.groups
+        .filter((g) => g.group_tag !== 'ignored')
+        .map((g) => `<option value="${esc(g.jid)}">${esc(g.title)} [${esc(g.group_tag)}]</option>`)
+        .join('');
+      sel.value = cur;
+
+      const tbody = document.getElementById('groupsTableBody');
+      tbody.innerHTML = state.groups.map((g) => `
+        <tr>
+          <td><strong>${esc(g.title)}</strong><div style="font-size:10px;color:var(--muted);">${esc(g.jid)}</div></td>
+          <td>${g.participants_count || 0}</td>
+          <td>${g.total_messages || 0} (<span style="color:#38bdf8;">${g.relevant_messages || 0}</span>)</td>
+          <td>
+            <select onchange="tagGroup('${esc(g.jid)}', this.value)">
+              <option value="both" ${g.group_tag === 'both' ? 'selected' : ''}>Installation &amp; Troubleshoot</option>
+              <option value="installation" ${g.group_tag === 'installation' ? 'selected' : ''}>Installation Only</option>
+              <option value="troubleshoot" ${g.group_tag === 'troubleshoot' ? 'selected' : ''}>Troubleshoot Only</option>
+              <option value="unassigned" ${g.group_tag === 'unassigned' ? 'selected' : ''}>Auto-Detect Keywords</option>
+              <option value="ignored" ${g.group_tag === 'ignored' ? 'selected' : ''}>Ignore Group</option>
+            </select>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function tagGroup(jid, group_tag) {
+      const res = await fetch('/api/whatsapp/groups/tag', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid, group_tag }),
+      });
+      if (res.ok) {
+        showToast(`Group updated to "${group_tag}"`);
+        loadGroups(false);
+        loadMessages();
+        loadStatus();
+      }
+    }
+
+    async function pollQr() {
+      try {
+        const res = await fetch('/api/whatsapp/qr');
+        const data = await res.json();
+        const wrap = document.getElementById('qrImageWrap');
+        const empty = document.getElementById('qrEmptyMsg');
+        if (data.status === 'connected') {
+          wrap.classList.add('hidden');
+          empty.classList.remove('hidden');
+          empty.textContent = 'WhatsApp Web is connected and receiving live messages!';
+          loadStatus();
+          return;
+        }
+        if (data.qr) {
+          document.getElementById('qrImage').src = data.qr;
+          wrap.classList.remove('hidden');
+          empty.classList.add('hidden');
+        }
+      } catch (_) {}
+    }
+
+    document.querySelectorAll('.chip[data-domain]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.chip[data-domain]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.domain = btn.dataset.domain;
+        loadMessages();
+      });
+    });
+
+    document.getElementById('groupFilter').addEventListener('change', loadMessages);
+    document.getElementById('hoursFilter').addEventListener('change', loadMessages);
+    document.getElementById('unlinkedOnly').addEventListener('change', loadMessages);
+    document.getElementById('searchBox').addEventListener('input', () => {
+      clearTimeout(state._s);
+      state._s = setTimeout(loadMessages, 250);
+    });
+    document.getElementById('btnRefreshFeed').addEventListener('click', () => { loadStatus(); loadMessages(); });
+    document.getElementById('btnSyncNow').addEventListener('click', async () => {
+      await fetch('/api/whatsapp/sync', { method: 'POST' });
+      await loadGroups(true);
+      await loadStatus();
+      showToast('Groups synced from WhatsApp.');
+    });
+
+    document.getElementById('btnLiveToggle').addEventListener('click', (e) => {
+      state.live = !state.live;
+      e.target.textContent = `Live 5s: ${state.live ? 'ON' : 'OFF'}`;
+      e.target.className = state.live ? 'btn-green' : '';
+    });
+
+    document.getElementById('btnQrModal').addEventListener('click', () => {
+      document.getElementById('qrModal').classList.remove('hidden');
+      pollQr();
+      clearInterval(state.qrTimer);
+      state.qrTimer = setInterval(pollQr, 3000);
+    });
+    document.getElementById('btnCloseQr').addEventListener('click', () => {
+      document.getElementById('qrModal').classList.add('hidden');
+      clearInterval(state.qrTimer);
+    });
+    document.getElementById('btnStartConnect').addEventListener('click', async () => {
+      document.getElementById('qrEmptyMsg').textContent = 'Generating WhatsApp QR code...';
+      await fetch('/api/whatsapp/connect', { method: 'POST' });
+      setTimeout(pollQr, 1200);
+      setTimeout(pollQr, 3000);
+      loadStatus();
+    });
+    document.getElementById('btnDisconnectSession').addEventListener('click', async () => {
+      await fetch('/api/whatsapp/disconnect', { method: 'POST' });
+      loadStatus();
+    });
+    document.getElementById('btnLogoutSession').addEventListener('click', async () => {
+      if (!confirm('Unlink WhatsApp Web session? You will need to re-scan QR code.')) return;
+      const r = await fetch('/api/whatsapp/logout', { method: 'POST' });
+      const d = await r.json();
+      if (!r.ok) showToast(d.message || d.error || 'Logout failed', true);
+      else showToast('Device unlinked.');
+      loadStatus();
+      pollQr();
+    });
+
+    document.getElementById('btnGroupsModal').addEventListener('click', () => {
+      document.getElementById('groupsModal').classList.remove('hidden');
+      loadGroups(false);
+    });
+    document.getElementById('btnReloadGroups').addEventListener('click', () => loadGroups(true));
+    document.getElementById('btnCloseGroups').addEventListener('click', () => {
+      document.getElementById('groupsModal').classList.add('hidden');
+    });
+
+    (async () => {
+      await loadStatus();
+      await loadGroups(false);
+      await loadMessages();
+      state.timer = setInterval(() => {
+        if (state.live) {
+          loadStatus();
+          loadMessages();
+        }
+      }, 5000);
+    })();
+  </script>
+</body>
+</html>

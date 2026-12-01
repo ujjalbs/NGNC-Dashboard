@@ -17,6 +17,7 @@ NCSS_DB_FILE = os.path.join(BASE_DIR, "ncss_tasks.db")
 PROJECTS_DB_FILE = os.path.join(BASE_DIR, "projects.db")
 ROSTER_DB_FILE = os.path.join(BASE_DIR, "duty_roster.db")
 BREAKS_DB_FILE = os.path.join(BASE_DIR, "engineer_breaks.db")
+WHATSAPP_DB_FILE = os.path.join(BASE_DIR, "whatsapp_ops.db")
 EXCEL_FILE = os.path.join(BASE_DIR, "tasks.xlsx")
 
 NCSS_CATEGORIES = [
@@ -60,6 +61,9 @@ def get_roster_db():
 
 def get_breaks_db():
     return _open_sqlite(BREAKS_DB_FILE)
+
+def get_whatsapp_db():
+    return _open_sqlite(WHATSAPP_DB_FILE)
 
 def compute_forwarded_by(desc):
     import re
@@ -223,6 +227,11 @@ def init_db():
     with n_conn:
         _ensure_ncss_tasks_table(n_conn)
     n_conn.close()
+
+    w_conn = get_whatsapp_db()
+    with w_conn:
+        _ensure_whatsapp_tables(w_conn)
+    w_conn.close()
 
     _migrate_legacy_tables_to_separate_dbs()
 
@@ -2602,6 +2611,402 @@ def db_delete_ncss_task(task_id):
     if deleted:
         schedule_excel_sync()
     return deleted
+
+
+# ------------------------------------------------------------------
+# WhatsApp Operations Module (whatsapp_ops.db)
+# ------------------------------------------------------------------
+def _ensure_whatsapp_tables(conn):
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS wa_groups (
+        jid TEXT PRIMARY KEY,
+        title TEXT,
+        group_tag TEXT DEFAULT 'unassigned',
+        auto_track INTEGER DEFAULT 1,
+        participants_count INTEGER DEFAULT 0,
+        last_message_at TEXT DEFAULT '',
+        updated_at TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_groups_tag ON wa_groups(group_tag);
+
+    CREATE TABLE IF NOT EXISTS wa_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        wa_message_id TEXT UNIQUE,
+        chat_jid TEXT,
+        chat_title TEXT,
+        is_group INTEGER DEFAULT 1,
+        sender_jid TEXT,
+        sender_phone TEXT,
+        sender_name TEXT,
+        direction TEXT DEFAULT 'in',
+        msg_type TEXT DEFAULT 'text',
+        body TEXT,
+        ngnc_domain TEXT DEFAULT 'general',
+        issue_category TEXT DEFAULT 'general',
+        category_label TEXT DEFAULT 'General',
+        extracted_ids TEXT DEFAULT '[]',
+        extracted_meta TEXT DEFAULT '{}',
+        is_resolution INTEGER DEFAULT 0,
+        linked_task_id TEXT DEFAULT '',
+        msg_timestamp INTEGER DEFAULT 0,
+        created_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_msg_domain ON wa_messages(ngnc_domain);
+    CREATE INDEX IF NOT EXISTS idx_wa_msg_chat ON wa_messages(chat_jid);
+    CREATE INDEX IF NOT EXISTS idx_wa_msg_ts ON wa_messages(msg_timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_wa_msg_created ON wa_messages(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS wa_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+    );
+    """)
+
+
+def db_upsert_wa_groups(groups_list):
+    if not groups_list:
+        return 0
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_whatsapp_db()
+    updated = 0
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            for g in groups_list:
+                jid = str(g.get("jid") or "").strip()
+                if not jid:
+                    continue
+                title = str(g.get("title") or jid).strip()
+                cnt = int(g.get("participants_count") or 0)
+                cur = conn.execute("SELECT jid FROM wa_groups WHERE jid = ?", (jid,)).fetchone()
+                if cur:
+                    conn.execute(
+                        "UPDATE wa_groups SET title = ?, participants_count = ?, updated_at = ? WHERE jid = ?",
+                        (title, cnt, now_str, jid),
+                    )
+                else:
+                    conn.execute(
+                        """INSERT INTO wa_groups (jid, title, group_tag, auto_track, participants_count, updated_at)
+                           VALUES (?, ?, 'unassigned', 1, ?, ?)""",
+                        (jid, title, cnt, now_str),
+                    )
+                updated += 1
+    finally:
+        conn.close()
+    return updated
+
+
+def db_get_wa_groups():
+    conn = get_whatsapp_db()
+    try:
+        _ensure_whatsapp_tables(conn)
+        rows = conn.execute(
+            """SELECT g.*, COALESCE(m.msg_cnt, 0) AS total_messages,
+                      COALESCE(m.rel_cnt, 0) AS relevant_messages
+               FROM wa_groups g
+               LEFT JOIN (
+                   SELECT chat_jid,
+                          COUNT(*) AS msg_cnt,
+                          SUM(CASE WHEN ngnc_domain IN ('installation','troubleshoot') THEN 1 ELSE 0 END) AS rel_cnt
+                   FROM wa_messages
+                   GROUP BY chat_jid
+               ) m ON m.chat_jid = g.jid
+               ORDER BY CASE g.group_tag
+                          WHEN 'both' THEN 0
+                          WHEN 'installation' THEN 1
+                          WHEN 'troubleshoot' THEN 2
+                          WHEN 'unassigned' THEN 3
+                          ELSE 4
+                        END,
+                        g.last_message_at DESC,
+                        g.title ASC"""
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def db_set_wa_group_tag(jid, group_tag, title=None):
+    allowed = ("installation", "troubleshoot", "both", "ignored", "unassigned")
+    tag = group_tag if group_tag in allowed else "unassigned"
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            cur = conn.execute("SELECT jid, title FROM wa_groups WHERE jid = ?", (jid,)).fetchone()
+            if cur:
+                conn.execute(
+                    "UPDATE wa_groups SET group_tag = ?, title = COALESCE(?, title), updated_at = ? WHERE jid = ?",
+                    (tag, title, now_str, jid),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO wa_groups (jid, title, group_tag, auto_track, updated_at) VALUES (?, ?, ?, 1, ?)",
+                    (jid, title or jid, tag, now_str),
+                )
+    finally:
+        conn.close()
+    return {"jid": jid, "group_tag": tag}
+
+
+def db_ingest_wa_messages(items, classifier_fn):
+    import json as _json
+    if not items:
+        return 0
+    tz_bd = datetime.timezone(datetime.timedelta(hours=6))
+    conn = get_whatsapp_db()
+    inserted = 0
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            group_tags = {
+                r["jid"]: r["group_tag"]
+                for r in conn.execute("SELECT jid, group_tag FROM wa_groups").fetchall()
+            }
+            for item in items:
+                wa_id = str(item.get("wa_message_id") or "").strip()
+                chat_jid = str(item.get("chat_jid") or "").strip()
+                body = str(item.get("body") or "").strip()
+                if not wa_id or not chat_jid or not body:
+                    continue
+                chat_title = str(item.get("chat_title") or chat_jid).strip()
+                is_group = 1 if item.get("is_group", chat_jid.endswith("@g.us")) else 0
+                direction = "out" if item.get("direction") == "out" else "in"
+                ts = int(item.get("msg_timestamp") or 0)
+                if ts > 0:
+                    dt = datetime.datetime.fromtimestamp(ts, tz=tz_bd)
+                else:
+                    dt = get_local_now()
+                    ts = int(dt.timestamp())
+                created_str = dt.strftime("%Y-%m-%d %H:%M:%S")
+
+                if is_group and chat_jid not in group_tags:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO wa_groups (jid, title, group_tag, auto_track, last_message_at, updated_at)
+                           VALUES (?, ?, 'unassigned', 1, ?, ?)""",
+                        (chat_jid, chat_title, created_str, created_str),
+                    )
+                    group_tags[chat_jid] = "unassigned"
+                elif is_group:
+                    conn.execute(
+                        "UPDATE wa_groups SET title = COALESCE(NULLIF(?, ''), title), last_message_at = MAX(COALESCE(last_message_at, ''), ?) WHERE jid = ?",
+                        (chat_title, created_str, chat_jid),
+                    )
+
+                gtag = group_tags.get(chat_jid, "unassigned")
+                if gtag == "ignored":
+                    domain, cat, cat_lbl, is_res, ids, meta = ("ignored", "ignored", "Ignored Group", False, [], {})
+                else:
+                    cls = classifier_fn(body, group_tag=gtag, direction=direction)
+                    domain = cls["ngnc_domain"]
+                    cat = cls["category"]
+                    cat_lbl = cls["category_label"]
+                    is_res = bool(cls["is_resolution"])
+                    ids = cls["extracted_ids"]
+                    meta = cls["meta"]
+
+                cur = conn.execute(
+                    """INSERT OR IGNORE INTO wa_messages (
+                           wa_message_id, chat_jid, chat_title, is_group,
+                           sender_jid, sender_phone, sender_name, direction,
+                           msg_type, body, ngnc_domain, issue_category, category_label,
+                           extracted_ids, extracted_meta, is_resolution, msg_timestamp, created_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        wa_id,
+                        chat_jid,
+                        chat_title,
+                        is_group,
+                        str(item.get("sender_jid") or ""),
+                        str(item.get("sender_phone") or ""),
+                        str(item.get("sender_name") or ""),
+                        direction,
+                        str(item.get("msg_type") or "text"),
+                        body,
+                        domain,
+                        cat,
+                        cat_lbl,
+                        _json.dumps(ids, ensure_ascii=False),
+                        _json.dumps(meta, ensure_ascii=False),
+                        1 if is_res else 0,
+                        ts,
+                        created_str,
+                    ),
+                )
+                if cur.rowcount > 0:
+                    inserted += 1
+    finally:
+        conn.close()
+    return inserted
+
+
+def db_get_wa_messages(domain="relevant", category="", chat_jid="", search="", hours=72, only_unlinked=False, limit=150):
+    import json as _json
+    conn = get_whatsapp_db()
+    try:
+        _ensure_whatsapp_tables(conn)
+        where = ["COALESCE(g.group_tag, 'unassigned') != 'ignored'", "m.ngnc_domain != 'ignored'"]
+        params = []
+
+        if hours and int(hours) > 0:
+            cutoff_ts = int((get_local_now() - datetime.timedelta(hours=int(hours))).timestamp())
+            where.append("m.msg_timestamp >= ?")
+            params.append(cutoff_ts)
+
+        if domain == "relevant":
+            where.append("m.ngnc_domain IN ('installation', 'troubleshoot')")
+        elif domain in ("installation", "troubleshoot", "general"):
+            where.append("m.ngnc_domain = ?")
+            params.append(domain)
+
+        if category:
+            where.append("m.issue_category = ?")
+            params.append(category)
+        if chat_jid:
+            where.append("m.chat_jid = ?")
+            params.append(chat_jid)
+        if only_unlinked:
+            where.append("(m.linked_task_id IS NULL OR m.linked_task_id = '')")
+        if search:
+            q = f"%{search.strip()}%"
+            where.append("(m.body LIKE ? OR m.chat_title LIKE ? OR m.sender_name LIKE ? OR m.sender_phone LIKE ? OR m.extracted_ids LIKE ?)")
+            params.extend([q, q, q, q, q])
+
+        lim = max(1, min(500, int(limit or 150)))
+        params.append(lim)
+        sql = f"""
+            SELECT m.*, COALESCE(g.group_tag, 'unassigned') AS group_tag
+            FROM wa_messages m
+            LEFT JOIN wa_groups g ON g.jid = m.chat_jid
+            WHERE {' AND '.join(where)}
+            ORDER BY m.msg_timestamp DESC, m.id DESC
+            LIMIT ?
+        """
+        rows = conn.execute(sql, params).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["extracted_ids"] = _json.loads(d.get("extracted_ids") or "[]")
+            except Exception:
+                d["extracted_ids"] = []
+            try:
+                d["extracted_meta"] = _json.loads(d.get("extracted_meta") or "{}")
+            except Exception:
+                d["extracted_meta"] = {}
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+def db_get_wa_message_by_id(msg_id):
+    import json as _json
+    conn = get_whatsapp_db()
+    try:
+        _ensure_whatsapp_tables(conn)
+        r = conn.execute("SELECT * FROM wa_messages WHERE id = ?", (int(msg_id),)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        try:
+            d["extracted_ids"] = _json.loads(d.get("extracted_ids") or "[]")
+        except Exception:
+            d["extracted_ids"] = []
+        try:
+            d["extracted_meta"] = _json.loads(d.get("extracted_meta") or "{}")
+        except Exception:
+            d["extracted_meta"] = {}
+        return d
+    finally:
+        conn.close()
+
+
+def db_link_wa_message_task(msg_id, task_id):
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            conn.execute("UPDATE wa_messages SET linked_task_id = ? WHERE id = ?", (str(task_id), int(msg_id)))
+    finally:
+        conn.close()
+
+
+def db_get_wa_stats():
+    today_prefix = get_local_now().strftime("%Y-%m-%d")
+    conn = get_whatsapp_db()
+    try:
+        _ensure_whatsapp_tables(conn)
+        row = conn.execute(
+            """SELECT
+                   COUNT(*) AS total_all,
+                   SUM(CASE WHEN created_at LIKE ? AND ngnc_domain IN ('installation','troubleshoot') THEN 1 ELSE 0 END) AS today_relevant,
+                   SUM(CASE WHEN created_at LIKE ? AND ngnc_domain = 'installation' THEN 1 ELSE 0 END) AS today_installation,
+                   SUM(CASE WHEN created_at LIKE ? AND ngnc_domain = 'troubleshoot' THEN 1 ELSE 0 END) AS today_troubleshoot,
+                   SUM(CASE WHEN ngnc_domain IN ('installation','troubleshoot') AND (linked_task_id IS NULL OR linked_task_id = '') AND is_resolution = 0 THEN 1 ELSE 0 END) AS unlinked_actionable
+               FROM wa_messages
+               WHERE ngnc_domain != 'ignored'""",
+            (f"{today_prefix}%", f"{today_prefix}%", f"{today_prefix}%"),
+        ).fetchone()
+        g_row = conn.execute(
+            """SELECT
+                   COUNT(*) AS total_groups,
+                   SUM(CASE WHEN group_tag IN ('installation','troubleshoot','both') THEN 1 ELSE 0 END) AS tagged_groups
+               FROM wa_groups"""
+        ).fetchone()
+        return {
+            "total_all": int(row["total_all"] or 0),
+            "today_relevant": int(row["today_relevant"] or 0),
+            "today_installation": int(row["today_installation"] or 0),
+            "today_troubleshoot": int(row["today_troubleshoot"] or 0),
+            "unlinked_actionable": int(row["unlinked_actionable"] or 0),
+            "total_groups": int(g_row["total_groups"] or 0),
+            "tagged_groups": int(g_row["tagged_groups"] or 0),
+        }
+    finally:
+        conn.close()
+
+
+def db_reclassify_wa_group_messages(chat_jid, classifier_fn):
+    import json as _json
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            g_row = conn.execute("SELECT group_tag FROM wa_groups WHERE jid = ?", (chat_jid,)).fetchone()
+            gtag = g_row["group_tag"] if g_row else "unassigned"
+            rows = conn.execute(
+                "SELECT id, body, direction FROM wa_messages WHERE chat_jid = ?", (chat_jid,)
+            ).fetchall()
+            for r in rows:
+                if gtag == "ignored":
+                    domain, cat, cat_lbl, is_res, ids, meta = ("ignored", "ignored", "Ignored Group", False, [], {})
+                else:
+                    cls = classifier_fn(r["body"], group_tag=gtag, direction=r["direction"])
+                    domain = cls["ngnc_domain"]
+                    cat = cls["category"]
+                    cat_lbl = cls["category_label"]
+                    is_res = bool(cls["is_resolution"])
+                    ids = cls["extracted_ids"]
+                    meta = cls["meta"]
+                conn.execute(
+                    """UPDATE wa_messages
+                       SET ngnc_domain = ?, issue_category = ?, category_label = ?,
+                           extracted_ids = ?, extracted_meta = ?, is_resolution = ?
+                       WHERE id = ?""",
+                    (
+                        domain,
+                        cat,
+                        cat_lbl,
+                        _json.dumps(ids, ensure_ascii=False),
+                        _json.dumps(meta, ensure_ascii=False),
+                        1 if is_res else 0,
+                        r["id"],
+                    ),
+                )
+    finally:
+        conn.close()
 
 
 

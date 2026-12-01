@@ -3,6 +3,15 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.10.0] - 2026-12-01
+### Added
+- **Integrated NGNC WhatsApp Operations Module** (derived from `D:\AI-Projects\WhatsApp Autopilot`):
+  - Node.js `@whiskeysockets/baileys` sidecar bridge (`whatsapp-bridge/server.js`, port `3050`) with QR pairing, `@lid` phone resolution, group sync cache, outbound reply, and `.ngnc_secret` SHA-256 bridge auth (`X-WA-Bridge-Secret`).
+  - Bangla / Banglish / English NGNC Installation & Troubleshoot classifier (`whatsapp_classifier.py`) with CR#/TKI#/Client ID, VLAN, OLT/PON, and optical dBm extraction.
+  - Dedicated `whatsapp_ops.db` SQLite WAL store (`wa_groups`, `wa_messages`, `wa_settings`) and Flask endpoints (`/whatsapp/`, `/api/whatsapp/*`, including 1-click task creation `/api/whatsapp/messages/<id>/create-task`).
+  - Web UI hub (`static/whatsapp/index.html` + `WhatsApp Ops` header button), Desktop `WhatsApp` tab & `Full Web` shortcut (`ngnc_desktop.py`), and Android `WA Ops` tab (`ApiClient.kt`, `MainActivity.kt`, `versionCode = 11000`).
+  - Remote pod Node 22 LTS auto-provisioning and daemon startup in `deploy.py` (`start.sh`) plus local launcher updates in `start-local.bat` / `stop-local.bat`.
+
 ## [1.9.0] - 2026-12-01
 ### Added
 - **NCSS Task Management Module** (`app.py`, `database.py`, `static/index.html`, `static/script.js`, `static/style.css`):

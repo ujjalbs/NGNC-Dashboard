@@ -65,6 +65,10 @@ tasks.db-shm
 *.db
 *.db-wal
 *.db-shm
+whatsapp-bridge/node_modules/
+whatsapp-bridge/auth_state/
+whatsapp-bridge/lid_map.json
+whatsapp-bridge/*.log
 desktop_app/build/
 desktop_app/dist/
 desktop_app/*.spec

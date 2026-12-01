@@ -95,6 +95,27 @@ data class BreakActionResult(
     val message: String
 )
 
+data class WaMessageItem(
+    val id: Int,
+    val chatTitle: String,
+    val senderName: String,
+    val senderPhone: String,
+    val body: String,
+    val ngncDomain: String,
+    val categoryLabel: String,
+    val extractedIds: List<String>,
+    val linkedTaskId: String,
+    val createdAt: String
+)
+
+data class WaFeedSnapshot(
+    val bridgeStatus: String,
+    val todayInstallation: Int,
+    val todayTroubleshoot: Int,
+    val unlinkedCount: Int,
+    val messages: List<WaMessageItem>
+)
+
 class UnauthorizedException(message: String) : RuntimeException(message)
 
 class ApiClient(context: Context, initialBaseUrl: String) {
@@ -452,6 +473,68 @@ class ApiClient(context: Context, initialBaseUrl: String) {
                 activeBreak = null,
                 message = json.optString("message", "Back Online")
             )
+        }
+    }
+
+    suspend fun getWhatsappFeed(domain: String = "relevant"): WaFeedSnapshot = withContext(Dispatchers.IO) {
+        val statusReq = Request.Builder().url(url("/api/whatsapp/status")).get().build()
+        var bStatus = "disconnected"
+        client.newCall(statusReq).execute().use { r ->
+            if (r.isSuccessful) {
+                val j = JSONObject(r.body?.string() ?: "{}")
+                bStatus = j.optJSONObject("bridge")?.optString("status", "disconnected") ?: "disconnected"
+            }
+        }
+        val msgReq = Request.Builder().url(url("/api/whatsapp/messages?domain=${URLEncoder.encode(domain, "UTF-8")}&limit=60")).get().build()
+        client.newCall(msgReq).execute().use { r ->
+            if (!r.isSuccessful) throw RuntimeException("WhatsApp feed error (${r.code})")
+            val j = JSONObject(r.body?.string() ?: "{}")
+            val st = j.optJSONObject("stats") ?: JSONObject()
+            val arr = j.optJSONArray("messages") ?: JSONArray()
+            val items = mutableListOf<WaMessageItem>()
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
+                val idsArr = m.optJSONArray("extracted_ids") ?: JSONArray()
+                val ids = mutableListOf<String>()
+                for (k in 0 until idsArr.length()) ids.add(idsArr.optString(k))
+                items.add(
+                    WaMessageItem(
+                        id = m.optInt("id"),
+                        chatTitle = m.optString("chat_title", ""),
+                        senderName = m.optString("sender_name", ""),
+                        senderPhone = m.optString("sender_phone", ""),
+                        body = m.optString("body", ""),
+                        ngncDomain = m.optString("ngnc_domain", "general"),
+                        categoryLabel = m.optString("category_label", ""),
+                        extractedIds = ids,
+                        linkedTaskId = m.optString("linked_task_id", ""),
+                        createdAt = m.optString("created_at", "")
+                    )
+                )
+            }
+            WaFeedSnapshot(
+                bridgeStatus = bStatus,
+                todayInstallation = st.optInt("today_installation", 0),
+                todayTroubleshoot = st.optInt("today_troubleshoot", 0),
+                unlinkedCount = st.optInt("unlinked_actionable", 0),
+                messages = items
+            )
+        }
+    }
+
+    suspend fun createTaskFromWhatsapp(msgId: Int, ownerName: String): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("owner", ownerName)
+            put("status", "In Progress")
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder().url(url("/api/whatsapp/messages/$msgId/create-task")).post(payload).build()
+        client.newCall(req).execute().use { r ->
+            val j = JSONObject(r.body?.string() ?: "{}")
+            if (!r.isSuccessful || !j.optBoolean("ok", false)) {
+                throw RuntimeException(j.optString("message", "Failed to create task"))
+            }
+            val tid = j.optJSONObject("task")?.optString("id") ?: j.optString("task_id", "")
+            "Created $tid from WhatsApp #$msgId"
         }
     }
 }

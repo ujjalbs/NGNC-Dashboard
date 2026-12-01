@@ -2,6 +2,28 @@
 
 ---
 
+## v1.10.0 (2026-12-01) — NGNC WhatsApp Installation & Troubleshoot Module (WhatsApp Autopilot Integration)
+
+### Highlights
+- **Built-in WhatsApp Web Bridge (`whatsapp-bridge/server.js`, Port `3050`)**:
+  - Integrated directly from `WhatsApp Autopilot` architecture using `@whiskeysockets/baileys` (`6.7.24`) with persistent multi-file auth (`whatsapp-bridge/auth_state/`), QR code DataURL pairing, 60-second cached `groupFetchAllParticipating()`, `@lid`-to-phone mapping, `isPlumbing` protocol filter, `CIPHERTEXT` handling, and HMAC-derived `.ngnc_secret` bridge authentication (`X-WA-Bridge-Secret`).
+  - Runs automatically in `start-local.bat` and remote Kubernetes pod `deploy.py` (`start.sh`) with portable Node v22 LTS (`/.tools/node`).
+- **NGNC Installation & Troubleshoot Bilingual Classifier ([whatsapp_classifier.py](file:///D:/AI-Projects/NGNC-Dashboard/whatsapp_classifier.py))**:
+  - Ported from `WhatsApp Autopilot`'s Bangla / Banglish / English rules (`issueTaxonomy.js`, `ruleExtractor.js`, `resolutionDetector.js`) with Unicode NFC normalization, Bengali digit conversion (`০-৯`), and Bangladeshi mobile masking (`01XXXXXXXXX`) prior to ID extraction.
+  - Classifies messages into **`installation`** (`installation`, `olt_provisioning`, `fiber_splicing`, `link_shifting`) and **`troubleshoot`** (`fiber_los`, `no_internet`, `pppoe_disconnect`, `router_offline`, `network_equipment`, `slow_internet`, `high_ping`, `video_buffering`, `credential_reset`, `bandwidth_change`, `power_issue`), plus extracts CR#, TKI#, Client IDs, VLAN tags, OLT/PON names, and Optical Power (`dBm`).
+- **Dedicated SQLite Store (`whatsapp_ops.db`) & Authenticated Flask APIs (`app.py`, `database.py`)**:
+  - Group tagging (`Installation & Troubleshoot`, `Installation Only`, `Troubleshoot Only`, `Auto-Detect`, `Ignore`) with instant message reclassification.
+  - Endpoints: `/whatsapp/`, `/api/whatsapp/status`, `/api/whatsapp/qr`, `/api/whatsapp/connect`, `/api/whatsapp/disconnect`, `/api/whatsapp/logout` (admin-only), `/api/whatsapp/groups`, `/api/whatsapp/groups/tag`, `/api/whatsapp/sync`, `/api/whatsapp/messages`, `/api/whatsapp/ingest` (external webhook/relay compatible), `/api/whatsapp/send`, and 1-click `/api/whatsapp/messages/<id>/create-task`.
+- **Full Cross-Platform UI (Web, Desktop & Android)**:
+  - **Web Console** ([static/whatsapp/index.html](file:///D:/AI-Projects/NGNC-Dashboard/static/whatsapp/index.html)): Header `WhatsApp Ops` button, QR pairing modal, Group Tagging modal, live KPI cards, Installation/Troubleshoot filter chips, 1-click `+ Start Task` / `+ Pending`, and direct `Reply in WA`.
+  - **Windows Desktop Widget** ([desktop_app/ngnc_desktop.py](file:///D:/AI-Projects/NGNC-Dashboard/desktop_app/ngnc_desktop.py)): Native `WhatsApp` tab + `WhatsApp Ops` button inside `Full Web` mode with filter chips and 1-click `+ Start Task`.
+  - **Android Companion App** ([MainActivity.kt](file:///D:/AI-Projects/NGNC-Dashboard/android_app/app/src/main/java/com/link3/ngncdashboard/MainActivity.kt)): Dedicated `WA Ops` bottom tab (`All Relevant`, `Install`, `T-Shoot`) with 1-tap `+ Start Task` (`versionCode = 11000`).
+- **Versioned Artifacts (`v1.10.0`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.0.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.0.apk`
+
+---
+
 ## v1.9.0 (2026-12-01) — NCSS Task Management Module, Modular SQLite Databases & PWA Support
 
 ### Highlights

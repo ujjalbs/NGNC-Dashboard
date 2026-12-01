@@ -257,6 +257,8 @@ fun MainDashboardScreen(
     var activeBreak by remember { mutableStateOf(session.activeBreak) }
     var dutyStatus by remember { mutableStateOf<DutyStatusSnapshot?>(null) }
     var myActiveTasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
+    var waFeed by remember { mutableStateOf<WaFeedSnapshot?>(null) }
+    var waDomainFilter by remember { mutableStateOf("relevant") }
     var toastMsg by remember { mutableStateOf("Connected to ${api.baseUrl}") }
     var toastIsError by remember { mutableStateOf(false) }
     var localBreakExtraSec by remember { mutableIntStateOf(0) }
@@ -270,6 +272,11 @@ fun MainDashboardScreen(
             localBreakExtraSec = 0
             dutyStatus = ds
             myActiveTasks = tasks
+            try {
+                waFeed = api.getWhatsappFeed(waDomainFilter)
+            } catch (e: UnauthorizedException) {
+                throw e
+            } catch (_: Exception) { }
         } catch (e: UnauthorizedException) {
             onLogout()
         } catch (e: Exception) {
@@ -382,6 +389,15 @@ fun MainDashboardScreen(
                     icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
                     label = { Text("Status & Breaks") }
                 )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = {
+                        selectedTab = 2
+                        scope.launch { refreshAll() }
+                    },
+                    icon = { Icon(Icons.Default.Chat, contentDescription = null) },
+                    label = { Text("WA Ops") }
+                )
             }
         }
     ) { padding ->
@@ -459,10 +475,32 @@ fun MainDashboardScreen(
                     }
                 }
             )
-        } else {
+        } else if (selectedTab == 1) {
             StatusDashboardTab(
                 modifier = Modifier.padding(padding),
                 dutyStatus = dutyStatus
+            )
+        } else {
+            WhatsAppOpsTab(
+                modifier = Modifier.padding(padding),
+                feed = waFeed,
+                selectedDomain = waDomainFilter,
+                onSelectDomain = { dom ->
+                    waDomainFilter = dom
+                    scope.launch { refreshAll() }
+                },
+                onCreateTask = { msgId ->
+                    scope.launch {
+                        try {
+                            toastMsg = api.createTaskFromWhatsapp(msgId, session.name)
+                            toastIsError = false
+                            refreshAll()
+                        } catch (e: Exception) {
+                            toastMsg = e.message ?: "Failed to create task"
+                            toastIsError = true
+                        }
+                    }
+                }
             )
         }
     }
@@ -902,6 +940,142 @@ fun KpiMiniCard(title: String, value: String, color: Color, modifier: Modifier =
         Column(modifier = Modifier.padding(12.dp)) {
             Text(title, fontSize = 11.sp, color = Color(0xFF94A3B8), fontWeight = FontWeight.SemiBold)
             Text(value, fontSize = 24.sp, color = color, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun WhatsAppOpsTab(
+    modifier: Modifier = Modifier,
+    feed: WaFeedSnapshot?,
+    selectedDomain: String,
+    onSelectDomain: (String) -> Unit,
+    onCreateTask: (Int) -> Unit
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(vertical = 10.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardDark),
+                border = BorderStroke(1.dp, BorderDark),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("WA Bridge: ${feed?.bridgeStatus ?: "checking"}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = SkyBlue)
+                        Text(
+                            "Inst: ${feed?.todayInstallation ?: 0} · T-Shoot: ${feed?.todayTroubleshoot ?: 0}",
+                            fontSize = 12.sp,
+                            color = Emerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("relevant" to "All Relevant", "installation" to "Install", "troubleshoot" to "T-Shoot").forEach { (key, label) ->
+                            val active = selectedDomain == key
+                            OutlinedButton(
+                                onClick = { onSelectDomain(key) },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (active) Color(0xFF0284C7) else Color(0xFF1E293B),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 6.dp)
+                            ) {
+                                Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val msgs = feed?.messages ?: emptyList()
+        if (msgs.isEmpty()) {
+            item {
+                Text(
+                    "No matching NGNC Installation or Troubleshoot WhatsApp messages yet.",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        } else {
+            items(msgs, key = { it.id }) { m ->
+                val accent = when (m.ngncDomain) {
+                    "installation" -> SkyBlue
+                    "troubleshoot" -> OrangeBreak
+                    else -> Color(0xFF64748B)
+                }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardDark),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "[${m.ngncDomain.uppercase()}] ${m.categoryLabel}",
+                                color = accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(m.createdAt.substringAfter(" "), color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        }
+                        Text(
+                            "${m.chatTitle} · ${m.senderName.ifBlank { m.senderPhone }}",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                        if (m.extractedIds.isNotEmpty()) {
+                            Text(
+                                "IDs: ${m.extractedIds.joinToString(", ")}",
+                                color = Emerald,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            m.body,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 6.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (m.linkedTaskId.isNotEmpty()) {
+                                Text("Linked: ${m.linkedTaskId}", color = Color(0xFFD8B4FE), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            } else {
+                                Button(
+                                    onClick = { onCreateTask(m.id) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text("+ Start Task", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
