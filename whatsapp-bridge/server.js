@@ -67,6 +67,8 @@ const groupTitles = new Map();
 let liveGroupsCache = { at: 0, data: null };
 const pendingIngestQueue = [];
 let flushTimer = null;
+const pendingEventsQueue = [];
+let eventsFlushTimer = null;
 
 try {
   if (fs.existsSync(LID_MAP_FILE)) {
@@ -143,23 +145,55 @@ function resolveSender(msg, isGroup) {
   };
 }
 
+function unwrapMessage(rawMsg) {
+  let m = rawMsg?.message || rawMsg || {};
+  for (let i = 0; i < 4; i++) {
+    if (!m || typeof m !== 'object') break;
+    if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
+    else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
+    else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
+    else if (m.documentWithCaptionMessage?.message) m = m.documentWithCaptionMessage.message;
+    else break;
+  }
+  return m || {};
+}
+
 function extractBody(msg) {
-  const m = msg?.message || {};
+  const m = unwrapMessage(msg);
   if (!m || typeof m !== 'object') return '';
-  if (m.ephemeralMessage?.message) return extractBody({ message: m.ephemeralMessage.message });
-  if (m.viewOnceMessage?.message) return extractBody({ message: m.viewOnceMessage.message });
-  if (m.viewOnceMessageV2?.message) return extractBody({ message: m.viewOnceMessageV2.message });
   return (
     m.conversation ||
     m.extendedTextMessage?.text ||
     m.imageMessage?.caption ||
     m.videoMessage?.caption ||
     m.documentMessage?.caption ||
-    m.documentWithCaptionMessage?.message?.documentMessage?.caption ||
     m.buttonsResponseMessage?.selectedDisplayText ||
     m.listResponseMessage?.title ||
     ''
   );
+}
+
+function extractContextInfo(msg) {
+  const m = unwrapMessage(msg);
+  if (!m || typeof m !== 'object') return null;
+  const type = getContentType(m);
+  if (type && m[type] && typeof m[type] === 'object' && m[type].contextInfo) {
+    return m[type].contextInfo;
+  }
+  return (
+    m.extendedTextMessage?.contextInfo ||
+    m.imageMessage?.contextInfo ||
+    m.videoMessage?.contextInfo ||
+    m.documentMessage?.contextInfo ||
+    m.audioMessage?.contextInfo ||
+    m.stickerMessage?.contextInfo ||
+    null
+  );
+}
+
+function extractQuotedId(msg) {
+  const ctx = extractContextInfo(msg);
+  return String(ctx?.stanzaId || '').trim();
 }
 
 function isPlumbing(msg) {
@@ -230,6 +264,41 @@ async function flushIngestQueue() {
   }
 }
 
+function enqueueWaEvent(item) {
+  pendingEventsQueue.push(item);
+  if (!eventsFlushTimer) {
+    eventsFlushTimer = setTimeout(flushEventsQueue, 350);
+  }
+}
+
+async function flushEventsQueue() {
+  eventsFlushTimer = null;
+  if (!pendingEventsQueue.length) return;
+  const batch = pendingEventsQueue.splice(0, 60);
+  try {
+    const resp = await fetch(`${FLASK_URL}/api/whatsapp/internal/events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-WA-Bridge-Secret': BRIDGE_SECRET,
+      },
+      body: JSON.stringify({ events: batch }),
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+  } catch (err) {
+    if (pendingEventsQueue.length < 600) {
+      pendingEventsQueue.unshift(...batch);
+    }
+    eventsFlushTimer = setTimeout(flushEventsQueue, 3000);
+    log.warn({ err: err.message }, 'flushEventsQueue retry scheduled');
+  }
+  if (pendingEventsQueue.length && !eventsFlushTimer) {
+    eventsFlushTimer = setTimeout(flushEventsQueue, 250);
+  }
+}
+
 async function ingestWaMessage(msg) {
   try {
     if (!msg?.key?.remoteJid) return;
@@ -243,9 +312,35 @@ async function ingestWaMessage(msg) {
     const isGroup = chatJid.endsWith('@g.us');
     const fromMe = !!msg.key.fromMe;
     const { senderJid, senderPhone, senderName } = resolveSender(msg, isGroup);
+    const unwrapped = unwrapMessage(msg);
+
+    // Handle reaction messages cleanly as staff/member events (never create [reaction attachment] rows)
+    const rx = unwrapped?.reactionMessage;
+    const rawType = isUndecryptable ? 'undecryptable' : (getContentType(unwrapped) || 'text');
+    if (rx || rawType === 'reactionMessage') {
+      const targetWaId = String(rx?.key?.id || '').trim();
+      const emoji = String(rx?.text || '').trim();
+      if (targetWaId && emoji) {
+        const rawTs = rx?.senderTimestampMs
+          ? Math.floor(Number(rx.senderTimestampMs) / 1000)
+          : toMsgTimestamp(msg.messageTimestamp);
+        enqueueWaEvent({
+          event_type: 'reaction',
+          chat_jid: chatJid,
+          target_wa_message_id: targetWaId,
+          reactor_jid: senderJid,
+          reactor_phone: senderPhone,
+          reactor_name: isGroup ? senderName : (fromMe ? (state.pushName || 'You') : senderName),
+          emoji,
+          event_timestamp: rawTs,
+        });
+      }
+      return;
+    }
+
     const msgType = isUndecryptable
       ? 'undecryptable'
-      : (getContentType(msg.message || {}) || 'text').replace(/Message$/, '');
+      : rawType.replace(/Message$/, '');
     let body = isUndecryptable ? '[Message could not be decrypted]' : extractBody(msg);
     if (!body && msgType !== 'text' && !isUndecryptable) {
       body = `[${msgType} attachment]`;
@@ -254,6 +349,7 @@ async function ingestWaMessage(msg) {
 
     const chatTitle = isGroup ? await resolveGroupTitle(chatJid) : (senderName || chatJid.split('@')[0]);
     const ts = toMsgTimestamp(msg.messageTimestamp);
+    const quotedId = extractQuotedId(msg);
 
     enqueueIngest({
       wa_message_id: msg.key.id || `${chatJid}_${ts}_${Math.random().toString(36).slice(2, 8)}`,
@@ -266,6 +362,7 @@ async function ingestWaMessage(msg) {
       direction: fromMe ? 'out' : 'in',
       msg_type: msgType,
       body,
+      quoted_wa_message_id: quotedId,
       msg_timestamp: ts,
     });
   } catch (err) {
@@ -282,16 +379,28 @@ async function refreshGroupDirectory() {
     return liveGroupsCache.data;
   }
   const raw = await sock.groupFetchAllParticipating();
+  let lidUpdated = false;
   const list = Object.values(raw || {}).map((g) => {
     const jid = normJid(g.id);
     const title = g.subject || jid;
     groupTitles.set(jid, title);
+    for (const p of g.participants || []) {
+      const pid = normJid(p?.id || '');
+      const plid = normJid(p?.lid || (pid.endsWith('@lid') ? pid : ''));
+      const pnRaw = p?.phoneNumber || p?.jid || (!pid.endsWith('@lid') ? pid : '');
+      const pnDigits = digitsOnly(String(pnRaw || '').split('@')[0]);
+      if (plid.endsWith('@lid') && pnDigits && lidMap.get(plid) !== pnDigits) {
+        lidMap.set(plid, pnDigits);
+        lidUpdated = true;
+      }
+    }
     return {
       jid,
       title,
       participants_count: Array.isArray(g.participants) ? g.participants.length : 0,
     };
   });
+  if (lidUpdated) saveLidMap();
   liveGroupsCache = { at: Date.now(), data: list };
   return list;
 }
@@ -554,6 +663,61 @@ async function connectWhatsApp(opts = {}) {
       await ingestWaMessage(m);
     }
   });
+
+  sock.ev.on('messages.reaction', (reactions) => {
+    for (const item of reactions || []) {
+      try {
+        const targetKey = item?.key || {};
+        const rx = item?.reaction || {};
+        const rxKey = rx?.key || {};
+        const chatJid = normJid(targetKey.remoteJid || rxKey.remoteJid || '');
+        if (!chatJid || chatJid === 'status@broadcast') continue;
+        const targetWaId = String(targetKey.id || '').trim();
+        const emoji = String(rx?.text || '').trim();
+        if (!targetWaId || !emoji) continue;
+        const isGroup = chatJid.endsWith('@g.us');
+        const { senderJid, senderPhone, senderName } = resolveSender({ key: rxKey, pushName: '' }, isGroup);
+        const ts = rx?.senderTimestampMs
+          ? Math.floor(Number(rx.senderTimestampMs) / 1000)
+          : Math.floor(Date.now() / 1000);
+        enqueueWaEvent({
+          event_type: 'reaction',
+          chat_jid: chatJid,
+          target_wa_message_id: targetWaId,
+          reactor_jid: senderJid,
+          reactor_phone: senderPhone,
+          reactor_name: rxKey.fromMe ? (state.pushName || 'You') : senderName,
+          emoji,
+          event_timestamp: ts,
+        });
+      } catch (err) {
+        log.warn({ err: err.message }, 'messages.reaction handler error');
+      }
+    }
+  });
+
+  const learnContacts = (contacts) => {
+    let changed = false;
+    for (const c of contacts || []) {
+      const cid = normJid(c?.id || '');
+      const clid = normJid(c?.lid || '');
+      const phoneDigits = digitsOnly(c?.phoneNumber || (!cid.endsWith('@lid') && !cid.endsWith('@g.us') ? cid.split('@')[0] : ''));
+      if (clid.endsWith('@lid') && phoneDigits) {
+        if (lidMap.get(clid) !== phoneDigits) {
+          lidMap.set(clid, phoneDigits);
+          changed = true;
+        }
+      } else if (cid.endsWith('@lid') && phoneDigits) {
+        if (lidMap.get(cid) !== phoneDigits) {
+          lidMap.set(cid, phoneDigits);
+          changed = true;
+        }
+      }
+    }
+    if (changed) saveLidMap();
+  };
+  sock.ev.on('contacts.upsert', learnContacts);
+  sock.ev.on('contacts.update', learnContacts);
 }
 
 async function disconnectWhatsApp(wipeAuth = false) {

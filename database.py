@@ -2754,6 +2754,344 @@ def _migrate_sat_group_domain_conn(conn):
     )
 
 
+def _ensure_wa_column(conn, table, column, col_def):
+    existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in existing:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+
+
+def _norm_person_name(raw_name):
+    import re as _re
+    s = str(raw_name or "").lower().strip()
+    s = _re.sub(r"[^a-z0-9\s]", " ", s)
+    parts = [p for p in s.split() if p]
+    while parts and parts[0] in ("md", "mohammad", "mohammed", "mr", "mrs", "ms", "eng", "engr", "sk", "sheikh"):
+        parts.pop(0)
+    return " ".join(parts)
+
+
+def _load_active_staff_lookup(conn):
+    rows = conn.execute(
+        "SELECT id, name, designation, phone, phone_digits, wa_jid, COALESCE(wa_lid, '') AS wa_lid, team_slug FROM wa_staff WHERE is_active = 1"
+    ).fetchall()
+    phone_map = {}
+    jid_map = {}
+    lid_map = {}
+    name_map = {}
+    first_token_buckets = {}
+    for r in rows:
+        d = dict(r)
+        pdig = str(d.get("phone_digits") or "").strip()
+        if pdig:
+            phone_map[pdig] = d
+            if pdig.startswith("880") and len(pdig) >= 11:
+                phone_map["0" + pdig[3:]] = d
+        norm_p, _ = normalize_wa_phone(d.get("phone") or "")
+        if norm_p:
+            phone_map[norm_p] = d
+        wjid = str(d.get("wa_jid") or "").strip().lower()
+        if wjid:
+            jid_map[wjid] = d
+        wlid = str(d.get("wa_lid") or "").strip().lower()
+        if wlid:
+            lid_map[wlid] = d
+        nm_raw = str(d.get("name") or "").strip().lower()
+        nm_norm = _norm_person_name(nm_raw)
+        for key in (nm_raw, nm_norm):
+            if key and key not in name_map:
+                name_map[key] = d
+        if nm_norm:
+            tok = nm_norm.split()[0]
+            if len(tok) >= 4:
+                first_token_buckets.setdefault(tok, []).append(d)
+    uniq_first_map = {k: v[0] for k, v in first_token_buckets.items() if len(v) == 1}
+    return {
+        "phone": phone_map,
+        "jid": jid_map,
+        "lid": lid_map,
+        "name": name_map,
+        "uniq_first": uniq_first_map,
+    }
+
+
+def _match_active_staff(sender_phone, sender_jid, sender_name, lookup, conn=None):
+    import re as _re
+    matched = None
+    raw_digits = _re.sub(r"\D+", "", str(sender_phone or ""))
+    if raw_digits:
+        matched = lookup["phone"].get(raw_digits)
+        if not matched:
+            norm_digits, _ = normalize_wa_phone(raw_digits)
+            matched = lookup["phone"].get(norm_digits)
+
+    s_jid = str(sender_jid or "").strip().lower()
+    if not matched and s_jid:
+        matched = lookup["lid"].get(s_jid) or lookup["jid"].get(s_jid)
+        if not matched and not s_jid.endswith("@lid"):
+            jid_user = _re.sub(r"\D+", "", s_jid.split("@")[0])
+            if jid_user:
+                matched = lookup["phone"].get(jid_user)
+                if not matched:
+                    norm_j, _ = normalize_wa_phone(jid_user)
+                    matched = lookup["phone"].get(norm_j)
+
+    # Normalized name fallback when WhatsApp sent @lid with no phone resolution
+    if not matched and not raw_digits:
+        nm_raw = str(sender_name or "").strip().lower()
+        nm_norm = _norm_person_name(nm_raw)
+        matched = lookup["name"].get(nm_raw) or lookup["name"].get(nm_norm)
+        if not matched and nm_norm and " " not in nm_norm:
+            matched = lookup["uniq_first"].get(nm_norm)
+
+    # Auto-learn @lid -> staff member so future lid-only reactions/replies match without pushName
+    if matched and s_jid.endswith("@lid") and str(matched.get("wa_lid") or "").lower() != s_jid:
+        matched["wa_lid"] = s_jid
+        lookup["lid"][s_jid] = matched
+        if conn is not None:
+            conn.execute("UPDATE wa_staff SET wa_lid = ? WHERE id = ?", (s_jid, int(matched["id"])))
+
+    return matched
+
+
+def _is_staff_solve_text(body):
+    import re as _re
+    txt = str(body or "").strip()
+    if not txt:
+        return False
+    if _re.search(r"\b(solved|done|resolved?|fixed|clear(?:ed)?|completed|ok\s*now|up\s*now|link\s*up|service\s*up)\b", txt, _re.IGNORECASE):
+        return True
+    for bn in ("সমাধান", "হয়েছে", "হয়েছে", "ডান", "কমপ্লিট"):
+        if bn in txt:
+            return True
+    return False
+
+
+def _is_staff_unquoted_reply_text(body):
+    import re as _re
+    txt = str(body or "").strip()
+    if not txt or _is_staff_solve_text(txt):
+        return True
+    low = txt.lower()
+    if _re.match(r"^(good\s+(morning|afternoon|evening|night)|assalam|wa\s*alaikum|jumma|eid\b)", low):
+        return False
+    return bool(
+        _re.search(
+            r"\b(check(?:ing|ed)?|work(?:ing)?|doing|look(?:ing)?|note(?:d)?|on\s+it|ok(?:ay|i)?|sure|yes|team|field|sent|wait|hold|share|reachable|investigat\w+|shift\w*|config\w*|check\s*kort\w*|dekh\w*|vai|brother)\b",
+            low,
+        )
+    )
+
+
+def _find_target_outside_msg(conn, chat_jid, quoted_wa_id="", extracted_ids=None, ref_ts=0, is_solve=False, body=""):
+    import json as _json
+    # 1. Exact quoted WhatsApp message ID
+    if quoted_wa_id:
+        row = conn.execute(
+            """SELECT * FROM wa_messages
+               WHERE wa_message_id = ? AND is_staff_sender = 0 AND ngnc_domain != 'ignored'
+               LIMIT 1""",
+            (quoted_wa_id,),
+        ).fetchone()
+        if row:
+            return dict(row)
+        # If staff quoted another staff reply in the same thread, trace 1 hop
+        q_row = conn.execute(
+            "SELECT quoted_wa_message_id FROM wa_messages WHERE wa_message_id = ? LIMIT 1",
+            (quoted_wa_id,),
+        ).fetchone()
+        if q_row and q_row["quoted_wa_message_id"]:
+            parent = conn.execute(
+                """SELECT * FROM wa_messages
+                   WHERE wa_message_id = ? AND is_staff_sender = 0 AND ngnc_domain != 'ignored'
+                   LIMIT 1""",
+                (q_row["quoted_wa_message_id"],),
+            ).fetchone()
+            if parent:
+                return dict(parent)
+
+    # 2. Shared ticket/CR/Client identifier in same chat within 7 days
+    ids_set = {str(x).strip().upper() for x in (extracted_ids or []) if str(x).strip()}
+    if ids_set:
+        since_ts = max(0, int(ref_ts or 0) - 7 * 86400) if ref_ts else 0
+        cands = conn.execute(
+            """SELECT * FROM wa_messages
+               WHERE chat_jid = ? AND is_staff_sender = 0 AND ack_status IN ('unread', 'acknowledged')
+                 AND msg_timestamp <= ? AND msg_timestamp >= ?
+               ORDER BY msg_timestamp DESC, id DESC LIMIT 40""",
+            (chat_jid, int(ref_ts or 9999999999), since_ts),
+        ).fetchall()
+        for c in cands:
+            try:
+                c_ids = {str(x).strip().upper() for x in _json.loads(c["extracted_ids"] or "[]")}
+            except Exception:
+                c_ids = set()
+            if ids_set & c_ids:
+                return dict(c)
+
+    # 3. Unquoted recent open outside-staff message in the same group (skip unrelated casual chatter)
+    if not _is_staff_unquoted_reply_text(body):
+        return None
+    window_sec = 4 * 3600 if is_solve else 1800
+    min_ts = max(0, int(ref_ts or 0) - window_sec) if ref_ts else 0
+    statuses = "('acknowledged', 'unread')" if is_solve else "('unread')"
+    row = conn.execute(
+        f"""SELECT * FROM wa_messages
+            WHERE chat_jid = ? AND is_staff_sender = 0 AND ack_status IN {statuses}
+              AND msg_timestamp <= ? AND msg_timestamp >= ?
+            ORDER BY msg_timestamp DESC, id DESC LIMIT 1""",
+        (chat_jid, int(ref_ts or 9999999999), min_ts),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _apply_staff_response_conn(
+    conn,
+    target_row,
+    actor_name,
+    actor_phone="",
+    actor_staff_id=0,
+    event_type="reply",
+    emoji="",
+    note="",
+    event_ts=0,
+    event_dt_str="",
+    is_solve=False,
+    target_wa_id_override="",
+):
+    if not target_row:
+        return False
+    target_id = int(target_row["id"])
+    t_wa_id = str(target_row.get("wa_message_id") or target_wa_id_override or "")
+    chat_jid = str(target_row.get("chat_jid") or "")
+    now_str = event_dt_str or get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    ts_val = int(event_ts or int(get_local_now().timestamp()))
+    actor_lbl = str(actor_name or actor_phone or "NGNC Staff").strip()
+    clean_note = str(note or "").strip()[:280]
+
+    # Insert event audit record idempotently
+    conn.execute(
+        """INSERT OR IGNORE INTO wa_message_events (
+               target_msg_id, target_wa_message_id, chat_jid, event_type,
+               actor_is_staff, actor_staff_id, actor_name, actor_phone,
+               emoji, note, event_timestamp, created_at
+           ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            target_id,
+            t_wa_id,
+            chat_jid,
+            event_type,
+            int(actor_staff_id or 0),
+            actor_lbl,
+            str(actor_phone or ""),
+            str(emoji or ""),
+            clean_note,
+            ts_val,
+            now_str,
+        ),
+    )
+
+    cur_status = str(target_row.get("ack_status") or "unread")
+    if is_solve or event_type in ("solve", "manual_solve"):
+        acked_by = str(target_row.get("acked_by") or "").strip() or actor_lbl
+        acked_at = str(target_row.get("acked_at") or "").strip() or now_str
+        ack_type = str(target_row.get("ack_type") or "").strip() or ("manual" if event_type == "manual_solve" else "solve_reply")
+        ack_note = str(target_row.get("ack_note") or "").strip() or clean_note
+        conn.execute(
+            """UPDATE wa_messages
+               SET ack_status = 'solved',
+                   acked_by = ?, acked_at = ?, ack_type = ?, ack_note = ?,
+                   solved_by = ?, solved_at = ?, solve_note = ?
+               WHERE id = ?""",
+            (acked_by, acked_at, ack_type, ack_note, actor_lbl, now_str, clean_note or "Solved by staff", target_id),
+        )
+        return True
+
+    # Non-solve reaction or reply moves 'unread' -> 'acknowledged' (or refreshes ack proof if still 'acknowledged')
+    if cur_status in ("unread", "acknowledged"):
+        new_ack_type = event_type if cur_status == "unread" else (str(target_row.get("ack_type") or event_type))
+        acked_by = str(target_row.get("acked_by") or "").strip() or actor_lbl
+        acked_at = str(target_row.get("acked_at") or "").strip() or now_str
+        ack_note = clean_note if (cur_status == "unread" and clean_note) else (str(target_row.get("ack_note") or "").strip() or clean_note)
+        conn.execute(
+            """UPDATE wa_messages
+               SET ack_status = 'acknowledged',
+                   acked_by = ?, acked_at = ?, ack_type = ?, ack_note = ?
+               WHERE id = ?""",
+            (acked_by, acked_at, new_ack_type, ack_note, target_id),
+        )
+        return True
+    return False
+
+
+def _backfill_staff_ack_tracking_conn(conn):
+    """Cleanup legacy reaction artifacts + backfill staff/outside & ack/solve tracking with @lid learning."""
+    import json as _json
+    done = conn.execute(
+        "SELECT value FROM wa_settings WHERE key = 'backfill_staff_ack_tracking_v2'"
+    ).fetchone()
+    if done and done["value"] == "1":
+        return
+
+    # Purge standalone reaction artifacts captured before reaction interceptor existed
+    conn.execute("DELETE FROM wa_messages WHERE body = '[reaction attachment]' OR msg_type = 'reaction'")
+
+    lookup = _load_active_staff_lookup(conn)
+    rows = conn.execute(
+        "SELECT * FROM wa_messages ORDER BY msg_timestamp ASC, id ASC"
+    ).fetchall()
+
+    # Pass 1: mark every message as staff vs outside (learning @lid -> staff along the way)
+    staff_rows = []
+    for r in rows:
+        d = dict(r)
+        st = _match_active_staff(d.get("sender_phone"), d.get("sender_jid"), d.get("sender_name"), lookup, conn=conn)
+        is_staff = 1 if (st is not None or d.get("direction") == "out") else 0
+        staff_id = int(st["id"]) if st else 0
+        status = "staff_msg" if is_staff else ("ignored" if d.get("ngnc_domain") == "ignored" else "unread")
+        conn.execute(
+            "UPDATE wa_messages SET is_staff_sender = ?, staff_sender_id = ?, ack_status = ? WHERE id = ?",
+            (is_staff, staff_id, status, d["id"]),
+        )
+        if is_staff and d.get("ngnc_domain") != "ignored":
+            d["staff_sender_id"] = staff_id
+            d["staff_display_name"] = st["name"] if st else (d.get("sender_name") or "NGNC Desk")
+            staff_rows.append(d)
+
+    # Pass 2: replay historical staff messages to transition prior outside messages -> acknowledged / solved
+    for sr in staff_rows:
+        try:
+            ids = _json.loads(sr.get("extracted_ids") or "[]")
+        except Exception:
+            ids = []
+        is_solve = _is_staff_solve_text(sr.get("body") or "") or bool(sr.get("is_resolution"))
+        target = _find_target_outside_msg(
+            conn,
+            sr.get("chat_jid") or "",
+            quoted_wa_id=str(sr.get("quoted_wa_message_id") or ""),
+            extracted_ids=ids,
+            ref_ts=int(sr.get("msg_timestamp") or 0),
+            is_solve=is_solve,
+            body=sr.get("body") or "",
+        )
+        if target:
+            _apply_staff_response_conn(
+                conn,
+                target,
+                actor_name=sr.get("staff_display_name") or sr.get("sender_name") or "NGNC Staff",
+                actor_phone=sr.get("sender_phone") or "",
+                actor_staff_id=sr.get("staff_sender_id") or 0,
+                event_type="solve" if is_solve else "reply",
+                note=sr.get("body") or "",
+                event_ts=int(sr.get("msg_timestamp") or 0),
+                event_dt_str=str(sr.get("created_at") or ""),
+                is_solve=is_solve,
+            )
+
+    conn.execute(
+        "INSERT OR REPLACE INTO wa_settings (key, value) VALUES ('backfill_staff_ack_tracking_v2', '1')"
+    )
+
+
 def _ensure_whatsapp_tables(conn):
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS wa_groups (
@@ -2786,6 +3124,17 @@ def _ensure_whatsapp_tables(conn):
         extracted_meta TEXT DEFAULT '{}',
         is_resolution INTEGER DEFAULT 0,
         linked_task_id TEXT DEFAULT '',
+        quoted_wa_message_id TEXT DEFAULT '',
+        is_staff_sender INTEGER DEFAULT 0,
+        staff_sender_id INTEGER DEFAULT 0,
+        ack_status TEXT DEFAULT 'unread',
+        acked_by TEXT DEFAULT '',
+        acked_at TEXT DEFAULT '',
+        ack_type TEXT DEFAULT '',
+        ack_note TEXT DEFAULT '',
+        solved_by TEXT DEFAULT '',
+        solved_at TEXT DEFAULT '',
+        solve_note TEXT DEFAULT '',
         msg_timestamp INTEGER DEFAULT 0,
         created_at TEXT
     );
@@ -2793,6 +3142,25 @@ def _ensure_whatsapp_tables(conn):
     CREATE INDEX IF NOT EXISTS idx_wa_msg_chat ON wa_messages(chat_jid);
     CREATE INDEX IF NOT EXISTS idx_wa_msg_ts ON wa_messages(msg_timestamp DESC);
     CREATE INDEX IF NOT EXISTS idx_wa_msg_created ON wa_messages(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS wa_message_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_msg_id INTEGER DEFAULT 0,
+        target_wa_message_id TEXT NOT NULL,
+        chat_jid TEXT DEFAULT '',
+        event_type TEXT DEFAULT 'reaction',
+        actor_is_staff INTEGER DEFAULT 0,
+        actor_staff_id INTEGER DEFAULT 0,
+        actor_name TEXT DEFAULT '',
+        actor_phone TEXT DEFAULT '',
+        emoji TEXT DEFAULT '',
+        note TEXT DEFAULT '',
+        event_timestamp INTEGER DEFAULT 0,
+        created_at TEXT DEFAULT '',
+        UNIQUE(event_type, target_wa_message_id, actor_phone, emoji, event_timestamp)
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_evt_target ON wa_message_events(target_msg_id);
+    CREATE INDEX IF NOT EXISTS idx_wa_evt_waid ON wa_message_events(target_wa_message_id);
 
     CREATE TABLE IF NOT EXISTS wa_settings (
         key TEXT PRIMARY KEY,
@@ -2820,10 +3188,25 @@ def _ensure_whatsapp_tables(conn):
     );
     CREATE INDEX IF NOT EXISTS idx_wa_staff_team ON wa_staff(team_slug);
     """)
+    _ensure_wa_column(conn, "wa_staff", "wa_lid", "TEXT DEFAULT ''")
+    _ensure_wa_column(conn, "wa_messages", "quoted_wa_message_id", "TEXT DEFAULT ''")
+    _ensure_wa_column(conn, "wa_messages", "is_staff_sender", "INTEGER DEFAULT 0")
+    _ensure_wa_column(conn, "wa_messages", "staff_sender_id", "INTEGER DEFAULT 0")
+    _ensure_wa_column(conn, "wa_messages", "ack_status", "TEXT DEFAULT 'unread'")
+    _ensure_wa_column(conn, "wa_messages", "acked_by", "TEXT DEFAULT ''")
+    _ensure_wa_column(conn, "wa_messages", "acked_at", "TEXT DEFAULT ''")
+    _ensure_wa_column(conn, "wa_messages", "ack_type", "TEXT DEFAULT ''")
+    _ensure_wa_column(conn, "wa_messages", "ack_note", "TEXT DEFAULT ''")
+    _ensure_wa_column(conn, "wa_messages", "solved_by", "TEXT DEFAULT ''")
+    _ensure_wa_column(conn, "wa_messages", "solved_at", "TEXT DEFAULT ''")
+    _ensure_wa_column(conn, "wa_messages", "solve_note", "TEXT DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_wa_msg_ack ON wa_messages(ack_status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_wa_msg_staff ON wa_messages(is_staff_sender)")
     _seed_default_ngnc_wa_groups_conn(conn)
     _prune_to_core_wa_groups_conn(conn)
     _migrate_sat_group_domain_conn(conn)
     _seed_default_ngnc_wa_staff_conn(conn)
+    _backfill_staff_ack_tracking_conn(conn)
 
 
 def db_upsert_wa_groups(groups_list, allow_new=False):
@@ -2951,6 +3334,7 @@ def db_ingest_wa_messages(items, classifier_fn, allow_untracked=False):
     if not items:
         return 0
     tz_bd = datetime.timezone(datetime.timedelta(hours=6))
+    ordered_items = sorted(items, key=lambda x: int(x.get("msg_timestamp") or 0))
     conn = get_whatsapp_db()
     inserted = 0
     try:
@@ -2960,17 +3344,25 @@ def db_ingest_wa_messages(items, classifier_fn, allow_untracked=False):
                 r["jid"]: r["group_tag"]
                 for r in conn.execute("SELECT jid, group_tag FROM wa_groups").fetchall()
             }
-            for item in items:
+            staff_lookup = _load_active_staff_lookup(conn)
+            for item in ordered_items:
                 wa_id = str(item.get("wa_message_id") or "").strip()
                 chat_jid = str(item.get("chat_jid") or "").strip()
                 body = str(item.get("body") or "").strip()
+                msg_type = str(item.get("msg_type") or "text").strip()
                 if not wa_id or not chat_jid or not body:
+                    continue
+                if msg_type == "reaction" or body == "[reaction attachment]":
                     continue
                 if not allow_untracked and chat_jid not in group_tags:
                     continue
                 chat_title = str(item.get("chat_title") or chat_jid).strip()
                 is_group = 1 if item.get("is_group", chat_jid.endswith("@g.us")) else 0
                 direction = "out" if item.get("direction") == "out" else "in"
+                sender_jid = str(item.get("sender_jid") or "").strip()
+                sender_phone = str(item.get("sender_phone") or "").strip()
+                sender_name = str(item.get("sender_name") or "").strip()
+                quoted_id = str(item.get("quoted_wa_message_id") or "").strip()
                 ts = int(item.get("msg_timestamp") or 0)
                 if ts > 0:
                     dt = datetime.datetime.fromtimestamp(ts, tz=tz_bd)
@@ -3004,23 +3396,35 @@ def db_ingest_wa_messages(items, classifier_fn, allow_untracked=False):
                     ids = cls["extracted_ids"]
                     meta = cls["meta"]
 
+                matched_staff = _match_active_staff(sender_phone, sender_jid, sender_name, staff_lookup, conn=conn)
+                is_staff = 1 if (matched_staff is not None or direction == "out") else 0
+                staff_id = int(matched_staff["id"]) if matched_staff else 0
+                if gtag == "ignored" or domain == "ignored":
+                    initial_ack = "ignored"
+                elif is_staff:
+                    initial_ack = "staff_msg"
+                else:
+                    initial_ack = "unread"
+
                 cur = conn.execute(
                     """INSERT OR IGNORE INTO wa_messages (
                            wa_message_id, chat_jid, chat_title, is_group,
                            sender_jid, sender_phone, sender_name, direction,
                            msg_type, body, ngnc_domain, issue_category, category_label,
-                           extracted_ids, extracted_meta, is_resolution, msg_timestamp, created_at
-                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           extracted_ids, extracted_meta, is_resolution,
+                           quoted_wa_message_id, is_staff_sender, staff_sender_id, ack_status,
+                           msg_timestamp, created_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         wa_id,
                         chat_jid,
                         chat_title,
                         is_group,
-                        str(item.get("sender_jid") or ""),
-                        str(item.get("sender_phone") or ""),
-                        str(item.get("sender_name") or ""),
+                        sender_jid,
+                        sender_phone,
+                        sender_name,
                         direction,
-                        str(item.get("msg_type") or "text"),
+                        msg_type,
                         body,
                         domain,
                         cat,
@@ -3028,15 +3432,196 @@ def db_ingest_wa_messages(items, classifier_fn, allow_untracked=False):
                         _json.dumps(ids, ensure_ascii=False),
                         _json.dumps(meta, ensure_ascii=False),
                         1 if is_res else 0,
+                        quoted_id,
+                        is_staff,
+                        staff_id,
+                        initial_ack,
                         ts,
                         created_str,
                     ),
                 )
                 if cur.rowcount > 0:
                     inserted += 1
+                    if is_staff and gtag != "ignored" and domain != "ignored":
+                        is_solve = _is_staff_solve_text(body) or is_res
+                        target = _find_target_outside_msg(
+                            conn,
+                            chat_jid,
+                            quoted_wa_id=quoted_id,
+                            extracted_ids=ids,
+                            ref_ts=ts,
+                            is_solve=is_solve,
+                            body=body,
+                        )
+                        if target:
+                            actor_disp = (
+                                matched_staff["name"]
+                                if matched_staff
+                                else (sender_name or "NGNC Desk")
+                            )
+                            _apply_staff_response_conn(
+                                conn,
+                                target,
+                                actor_name=actor_disp,
+                                actor_phone=sender_phone,
+                                actor_staff_id=staff_id,
+                                event_type="solve" if is_solve else "reply",
+                                note=body,
+                                event_ts=ts,
+                                event_dt_str=created_str,
+                                is_solve=is_solve,
+                            )
     finally:
         conn.close()
     return inserted
+
+
+def db_process_wa_events(events):
+    """Process Baileys reaction events to move outside-staff unread messages -> acknowledged."""
+    if not events:
+        return {"processed": 0, "acked": 0}
+    tz_bd = datetime.timezone(datetime.timedelta(hours=6))
+    conn = get_whatsapp_db()
+    processed = 0
+    acked = 0
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            staff_lookup = _load_active_staff_lookup(conn)
+            for ev in events:
+                if str(ev.get("event_type") or "reaction") != "reaction":
+                    continue
+                target_wa_id = str(ev.get("target_wa_message_id") or "").strip()
+                emoji = str(ev.get("emoji") or "").strip()
+                chat_jid = str(ev.get("chat_jid") or "").strip()
+                if not target_wa_id or not emoji:
+                    continue
+                target_row = conn.execute(
+                    "SELECT * FROM wa_messages WHERE wa_message_id = ? LIMIT 1",
+                    (target_wa_id,),
+                ).fetchone()
+                if not target_row:
+                    continue
+                target_dict = dict(target_row)
+                if int(target_dict.get("is_staff_sender") or 0) == 1:
+                    continue
+
+                reactor_jid = str(ev.get("reactor_jid") or "").strip()
+                reactor_phone = str(ev.get("reactor_phone") or "").strip()
+                reactor_name = str(ev.get("reactor_name") or "").strip()
+                ts = int(ev.get("event_timestamp") or 0)
+                dt = datetime.datetime.fromtimestamp(ts, tz=tz_bd) if ts > 0 else get_local_now()
+                if ts <= 0:
+                    ts = int(dt.timestamp())
+                dt_str = dt.strftime("%Y-%m-%d %H:%M:%S")
+
+                matched_staff = _match_active_staff(reactor_phone, reactor_jid, reactor_name, staff_lookup, conn=conn)
+                processed += 1
+                if matched_staff:
+                    updated = _apply_staff_response_conn(
+                        conn,
+                        target_dict,
+                        actor_name=matched_staff["name"],
+                        actor_phone=reactor_phone or matched_staff.get("phone_digits", ""),
+                        actor_staff_id=matched_staff["id"],
+                        event_type="reaction",
+                        emoji=emoji,
+                        note=f"Reacted {emoji}",
+                        event_ts=ts,
+                        event_dt_str=dt_str,
+                        is_solve=False,
+                    )
+                    if updated:
+                        acked += 1
+                else:
+                    # Log external reaction without changing unread SLA
+                    conn.execute(
+                        """INSERT OR IGNORE INTO wa_message_events (
+                               target_msg_id, target_wa_message_id, chat_jid, event_type,
+                               actor_is_staff, actor_staff_id, actor_name, actor_phone,
+                               emoji, note, event_timestamp, created_at
+                           ) VALUES (?, ?, ?, 'reaction', 0, 0, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            int(target_dict["id"]),
+                            target_wa_id,
+                            chat_jid or str(target_dict.get("chat_jid") or ""),
+                            reactor_name or reactor_phone or "Member",
+                            reactor_phone,
+                            emoji,
+                            f"External reaction {emoji}",
+                            ts,
+                            dt_str,
+                        ),
+                    )
+    finally:
+        conn.close()
+    return {"processed": processed, "acked": acked}
+
+
+def db_set_wa_message_ack_status(msg_id, status, actor_name="NGNC Operator", note=""):
+    allowed = ("unread", "acknowledged", "solved")
+    status = str(status or "").strip().lower()
+    if status not in allowed:
+        raise ValueError(f"Invalid status '{status}'")
+    now_dt = get_local_now()
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    now_ts = int(now_dt.timestamp())
+    actor = str(actor_name or "NGNC Operator").strip()
+    clean_note = str(note or "").strip()[:280]
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            row = conn.execute("SELECT * FROM wa_messages WHERE id = ?", (int(msg_id),)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            if status == "unread":
+                conn.execute(
+                    """UPDATE wa_messages
+                       SET ack_status = 'unread', acked_by = '', acked_at = '', ack_type = '', ack_note = '',
+                           solved_by = '', solved_at = '', solve_note = ''
+                       WHERE id = ?""",
+                    (int(msg_id),),
+                )
+            elif status == "acknowledged":
+                acked_by = str(d.get("acked_by") or "").strip() or actor
+                acked_at = str(d.get("acked_at") or "").strip() or now_str
+                ack_type = str(d.get("ack_type") or "").strip() or "manual"
+                ack_note = clean_note or str(d.get("ack_note") or "").strip() or "Acknowledged manually"
+                conn.execute(
+                    """UPDATE wa_messages
+                       SET ack_status = 'acknowledged',
+                           acked_by = ?, acked_at = ?, ack_type = ?, ack_note = ?,
+                           solved_by = '', solved_at = '', solve_note = ''
+                       WHERE id = ?""",
+                    (acked_by, acked_at, ack_type, ack_note, int(msg_id)),
+                )
+                conn.execute(
+                    """INSERT OR IGNORE INTO wa_message_events (
+                           target_msg_id, target_wa_message_id, chat_jid, event_type,
+                           actor_is_staff, actor_staff_id, actor_name, actor_phone,
+                           emoji, note, event_timestamp, created_at
+                       ) VALUES (?, ?, ?, 'manual_ack', 1, 0, ?, '', '', ?, ?, ?)""",
+                    (int(msg_id), str(d.get("wa_message_id") or ""), str(d.get("chat_jid") or ""), actor, ack_note, now_ts, now_str),
+                )
+            else:
+                _apply_staff_response_conn(
+                    conn,
+                    d,
+                    actor_name=actor,
+                    actor_phone="",
+                    actor_staff_id=0,
+                    event_type="manual_solve",
+                    note=clean_note or "Solved manually from dashboard",
+                    event_ts=now_ts,
+                    event_dt_str=now_str,
+                    is_solve=True,
+                )
+            updated = conn.execute("SELECT * FROM wa_messages WHERE id = ?", (int(msg_id),)).fetchone()
+            return dict(updated) if updated else None
+    finally:
+        conn.close()
 
 
 def db_get_wa_messages(
@@ -3047,6 +3632,8 @@ def db_get_wa_messages(
     hours=72,
     only_unlinked=False,
     tagged_only=False,
+    only_outside=False,
+    ack_status="",
     limit=150,
 ):
     import json as _json
@@ -3059,21 +3646,44 @@ def db_get_wa_messages(
         if tagged_only:
             where.append("COALESCE(g.group_tag, 'unassigned') IN ('installation', 'troubleshoot', 'both', 'sat')")
 
+        if only_outside:
+            where.append("COALESCE(m.is_staff_sender, 0) = 0")
+
+        ack_val = str(ack_status or "").strip().lower()
+        if ack_val in ("unread", "acknowledged", "solved", "staff_msg"):
+            where.append("COALESCE(m.ack_status, 'unread') = ?")
+            params.append(ack_val)
+            if ack_val != "staff_msg":
+                where.append("COALESCE(m.is_staff_sender, 0) = 0")
+        elif ack_val == "open":
+            where.append("COALESCE(m.is_staff_sender, 0) = 0 AND COALESCE(m.ack_status, 'unread') IN ('unread', 'acknowledged')")
+
         if hours and int(hours) > 0:
             cutoff_ts = int((get_local_now() - datetime.timedelta(hours=int(hours))).timestamp())
             where.append("m.msg_timestamp >= ?")
             params.append(cutoff_ts)
 
         if domain == "relevant":
-            where.append("m.ngnc_domain IN ('installation', 'troubleshoot', 'sat')")
+            if only_outside:
+                where.append("(m.ngnc_domain IN ('installation', 'troubleshoot', 'sat') OR COALESCE(g.group_tag, '') IN ('installation', 'troubleshoot', 'sat', 'both'))")
+            else:
+                where.append("m.ngnc_domain IN ('installation', 'troubleshoot', 'sat')")
         elif domain == "sat":
-            where.append(
-                "(m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat')"
-            )
-            where.append("m.ngnc_domain IN ('installation', 'troubleshoot', 'sat')")
-        elif domain in ("installation", "troubleshoot", "general"):
-            where.append("m.ngnc_domain = ?")
-            params.append(domain)
+            where.append("(m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat')")
+            if not only_outside:
+                where.append("m.ngnc_domain IN ('installation', 'troubleshoot', 'sat')")
+        elif domain == "installation":
+            if only_outside:
+                where.append("(m.ngnc_domain = 'installation' OR COALESCE(g.group_tag, '') = 'installation')")
+            else:
+                where.append("m.ngnc_domain = 'installation'")
+        elif domain == "troubleshoot":
+            if only_outside:
+                where.append("(m.ngnc_domain = 'troubleshoot' OR COALESCE(g.group_tag, '') = 'troubleshoot')")
+            else:
+                where.append("m.ngnc_domain = 'troubleshoot'")
+        elif domain == "general":
+            where.append("m.ngnc_domain = 'general'")
 
         if category:
             where.append("m.issue_category = ?")
@@ -3085,8 +3695,8 @@ def db_get_wa_messages(
             where.append("(m.linked_task_id IS NULL OR m.linked_task_id = '')")
         if search:
             q = f"%{search.strip()}%"
-            where.append("(m.body LIKE ? OR m.chat_title LIKE ? OR m.sender_name LIKE ? OR m.sender_phone LIKE ? OR m.extracted_ids LIKE ?)")
-            params.extend([q, q, q, q, q])
+            where.append("(m.body LIKE ? OR m.chat_title LIKE ? OR m.sender_name LIKE ? OR m.sender_phone LIKE ? OR m.extracted_ids LIKE ? OR COALESCE(m.acked_by, '') LIKE ? OR COALESCE(m.solved_by, '') LIKE ?)")
+            params.extend([q, q, q, q, q, q, q])
 
         lim = max(1, min(500, int(limit or 150)))
         params.append(lim)
@@ -3098,15 +3708,32 @@ def db_get_wa_messages(
                    COALESCE(s.employee_code, '') AS staff_emp_code
             FROM wa_messages m
             LEFT JOIN wa_groups g ON g.jid = m.chat_jid
-            LEFT JOIN wa_staff s ON s.phone_digits = CASE
-                WHEN m.sender_phone LIKE '0%' THEN '88' || m.sender_phone
-                ELSE m.sender_phone
-            END
+            LEFT JOIN wa_staff s ON (
+                (COALESCE(m.staff_sender_id, 0) > 0 AND s.id = m.staff_sender_id)
+                OR (COALESCE(m.staff_sender_id, 0) = 0 AND m.sender_phone != '' AND s.phone_digits = CASE
+                    WHEN m.sender_phone LIKE '0%' THEN '88' || m.sender_phone
+                    ELSE m.sender_phone
+                END)
+                OR (COALESCE(m.staff_sender_id, 0) = 0 AND m.sender_jid != '' AND LOWER(COALESCE(s.wa_lid, '')) = LOWER(m.sender_jid))
+            )
             WHERE {' AND '.join(where)}
             ORDER BY m.msg_timestamp DESC, m.id DESC
             LIMIT ?
         """
         rows = conn.execute(sql, params).fetchall()
+        msg_ids = [int(r["id"]) for r in rows]
+        events_by_msg = {}
+        if msg_ids:
+            ep = ",".join("?" for _ in msg_ids)
+            ev_rows = conn.execute(
+                f"""SELECT * FROM wa_message_events
+                    WHERE target_msg_id IN ({ep})
+                    ORDER BY event_timestamp ASC, id ASC""",
+                msg_ids,
+            ).fetchall()
+            for er in ev_rows:
+                events_by_msg.setdefault(int(er["target_msg_id"]), []).append(dict(er))
+
         out = []
         for r in rows:
             d = dict(r)
@@ -3118,6 +3745,7 @@ def db_get_wa_messages(
                 d["extracted_meta"] = _json.loads(d.get("extracted_meta") or "{}")
             except Exception:
                 d["extracted_meta"] = {}
+            d["events"] = events_by_msg.get(int(d["id"]), [])
             out.append(d)
         return out
     finally:
@@ -3161,17 +3789,26 @@ def db_get_wa_stats():
     conn = get_whatsapp_db()
     try:
         _ensure_whatsapp_tables(conn)
+        tracked_cond = "(m.ngnc_domain IN ('installation','troubleshoot','sat') OR COALESCE(g.group_tag, '') IN ('installation','troubleshoot','sat','both'))"
+        outside_unread = f"COALESCE(m.is_staff_sender, 0) = 0 AND COALESCE(m.ack_status, 'unread') = 'unread' AND {tracked_cond}"
         row = conn.execute(
-            """SELECT
+            f"""SELECT
                    COUNT(*) AS total_all,
                    SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain IN ('installation','troubleshoot','sat') THEN 1 ELSE 0 END) AS today_relevant,
                    SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain = 'installation' THEN 1 ELSE 0 END) AS today_installation,
                    SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain = 'troubleshoot' THEN 1 ELSE 0 END) AS today_troubleshoot,
                    SUM(CASE WHEN m.created_at LIKE ? AND (m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat') AND m.ngnc_domain IN ('installation','troubleshoot','sat') THEN 1 ELSE 0 END) AS today_sat,
-                   SUM(CASE WHEN m.ngnc_domain IN ('installation','troubleshoot','sat') AND (m.linked_task_id IS NULL OR m.linked_task_id = '') AND m.is_resolution = 0 THEN 1 ELSE 0 END) AS unlinked_actionable
+                   SUM(CASE WHEN COALESCE(m.is_staff_sender, 0) = 0 AND m.ngnc_domain IN ('installation','troubleshoot','sat') AND (m.linked_task_id IS NULL OR m.linked_task_id = '') AND m.is_resolution = 0 THEN 1 ELSE 0 END) AS unlinked_actionable,
+                   SUM(CASE WHEN COALESCE(m.is_staff_sender, 0) = 0 AND {tracked_cond} THEN 1 ELSE 0 END) AS outside_total,
+                   SUM(CASE WHEN {outside_unread} THEN 1 ELSE 0 END) AS unread_count,
+                   SUM(CASE WHEN COALESCE(m.is_staff_sender, 0) = 0 AND COALESCE(m.ack_status, 'unread') = 'acknowledged' AND {tracked_cond} THEN 1 ELSE 0 END) AS acknowledged_count,
+                   SUM(CASE WHEN COALESCE(m.is_staff_sender, 0) = 0 AND COALESCE(m.ack_status, 'unread') = 'solved' AND {tracked_cond} THEN 1 ELSE 0 END) AS solved_count,
+                   SUM(CASE WHEN COALESCE(m.is_staff_sender, 0) = 0 AND COALESCE(m.ack_status, 'unread') = 'unread' AND (m.ngnc_domain = 'installation' OR COALESCE(g.group_tag, '') = 'installation') THEN 1 ELSE 0 END) AS unread_installation,
+                   SUM(CASE WHEN COALESCE(m.is_staff_sender, 0) = 0 AND COALESCE(m.ack_status, 'unread') = 'unread' AND (m.ngnc_domain = 'troubleshoot' OR COALESCE(g.group_tag, '') = 'troubleshoot') THEN 1 ELSE 0 END) AS unread_troubleshoot,
+                   SUM(CASE WHEN COALESCE(m.is_staff_sender, 0) = 0 AND COALESCE(m.ack_status, 'unread') = 'unread' AND (m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat') THEN 1 ELSE 0 END) AS unread_sat
                FROM wa_messages m
                LEFT JOIN wa_groups g ON g.jid = m.chat_jid
-               WHERE m.ngnc_domain != 'ignored'""",
+               WHERE m.ngnc_domain != 'ignored' AND COALESCE(g.group_tag, 'unassigned') != 'ignored'""",
             (f"{today_prefix}%", f"{today_prefix}%", f"{today_prefix}%", f"{today_prefix}%"),
         ).fetchone()
         g_row = conn.execute(
@@ -3194,6 +3831,13 @@ def db_get_wa_stats():
             "today_troubleshoot": int(row["today_troubleshoot"] or 0),
             "today_sat": int(row["today_sat"] or 0),
             "unlinked_actionable": int(row["unlinked_actionable"] or 0),
+            "outside_total": int(row["outside_total"] or 0),
+            "unread_count": int(row["unread_count"] or 0),
+            "acknowledged_count": int(row["acknowledged_count"] or 0),
+            "solved_count": int(row["solved_count"] or 0),
+            "unread_installation": int(row["unread_installation"] or 0),
+            "unread_troubleshoot": int(row["unread_troubleshoot"] or 0),
+            "unread_sat": int(row["unread_sat"] or 0),
             "total_groups": int(g_row["total_groups"] or 0),
             "tagged_groups": int(g_row["tagged_groups"] or 0),
             "total_staff": int(s_row["total_staff"] or 0),

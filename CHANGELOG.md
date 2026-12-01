@@ -3,6 +3,15 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.11.1] - 2026-12-01
+### Fixed
+- **WhatsApp `@lid` Staff Matching & Auto-Learning (`whatsapp-bridge/server.js`, `database.py`)**: Extracted participant `lid <-> phoneNumber` pairs in `refreshGroupDirectory()`, added `wa_staff.wa_lid` column with automatic `@lid` persistence on normalized staff name match (`"Md Rana Mridha"`, `"Momin"` -> `wa_staff`), added `service up` solve phrase recognition, and ran `backfill_staff_ack_tracking_v2`.
+
+## [1.11.0] - 2026-12-01
+### Added
+- **Outside-Staff WhatsApp SLA Tracking (`whatsapp-bridge/server.js`, `database.py`, `app.py`)**: Track every non-staff message in tracked NGNC groups (`is_staff_sender = 0`) through `unread` -> `acknowledged` (on active staff reaction/reply via Baileys `messages.reaction`, `quoted_wa_message_id`, or ID/thread match) -> `solved` (when staff posts `solved`/`done`/`fixed`/`সমাধান`/`হয়েছে`), plus `wa_message_events` audit log, `POST /api/whatsapp/internal/events`, `POST /api/whatsapp/messages/<id>/ack`, and one-time cleanup `backfill_staff_ack_tracking_v1`.
+- **Dashboard Tracker Table & Unanswered Group Counts (`static/index.html`, `static/script.js`, `static/style.css`, `static/whatsapp/index.html`, `android_app/`)**: Updated **WhatsApp OPS** widget to display unanswered outside-staff counts (`unread_*`), added **WhatsApp Outside-Staff Request Tracker** table on the Main Dashboard, and added `UNREAD`/`ACKNOWLEDGED`/`SOLVED` KPIs, Table View, and Ack/Solve controls across `/whatsapp/` and Android (`1.11.0`).
+
 ## [1.10.8] - 2026-12-01
 ### Added
 - **Main Dashboard `WhatsApp OPS` Quick Widget (`static/index.html`, `static/style.css`, `static/script.js`, `app.py`)**: Added live **WhatsApp OPS** widget beside **NCSS Tasks** inside Portal Quick Links bar showing total count (`#waWidgetTotal`) and clickable category pills (`Installation`, `T-Shoot`, `SAT`) populated from `/api/dashboard-state` (`wa_summary`) that deep-link straight to the matching category in `/whatsapp/`.

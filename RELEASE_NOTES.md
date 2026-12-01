@@ -2,6 +2,41 @@
 
 ---
 
+## v1.11.1 (2026-12-01) — WhatsApp `@lid` Staff Identity Learning & Normalized Staff Matching
+
+### Fixes & Improvements
+- **Baileys `@lid` Staff Identity Resolution ([whatsapp-bridge/server.js](file:///D:/AI-Projects/NGNC-Dashboard/whatsapp-bridge/server.js), [database.py](file:///D:/AI-Projects/NGNC-Dashboard/database.py))**:
+  - Added participant `lid` ↔ `phoneNumber` extraction inside `refreshGroupDirectory()` in `whatsapp-bridge/server.js` so group members using WhatsApp `@lid` JIDs automatically populate `lid_map.json`.
+  - Added `wa_staff.wa_lid` auto-learning and normalized staff name matching (`_norm_person_name` stripping prefixes like `Md`/`Mr` and unique first-token lookup such as `"Md Rana Mridha"` → `Rana Mridha`, `"Momin"` → `Momin Mia`) when Baileys delivers an unresolved `@lid` without phone digits, ensuring both messages and emoji reactions from `@lid` staff accounts always count accurately.
+  - Added `service up` recognition to `_is_staff_solve_text` and re-ran `backfill_staff_ack_tracking_v2` against existing messages.
+- **Versioned Artifacts (`v1.11.1`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.11.1.exe`
+  - `builds/NGNC-Dashboard-Android-v1.11.1.apk`
+
+---
+
+## v1.11.0 (2026-12-01) — Outside-Staff WhatsApp Message SLA Lifecycle (`Unread` → `Acknowledged` → `Solved`) & Dashboard Tracker Table
+
+### Added
+- **Outside-Staff Request & Staff Response Lifecycle ([whatsapp-bridge/server.js](file:///D:/AI-Projects/NGNC-Dashboard/whatsapp-bridge/server.js), [database.py](file:///D:/AI-Projects/NGNC-Dashboard/database.py), [app.py](file:///D:/AI-Projects/NGNC-Dashboard/app.py))**:
+  - Every non-staff ("outside from `wa_staff` list") message in the 3 tracked NGNC groups is stored in `whatsapp_ops.db` with `is_staff_sender = 0` and initial `ack_status = 'unread'`. Staff-authored messages (`is_staff_sender = 1`, `ack_status = 'staff_msg'`) are logged separately and excluded from unanswered group totals.
+  - Added Baileys `messages.reaction` + `reactionMessage` interception (`POST /api/whatsapp/internal/events`) and quoted-message ID extraction (`contextInfo.stanzaId` → `quoted_wa_message_id`), dropping legacy `[reaction attachment]` pseudo-messages via one-time DB migration `backfill_staff_ack_tracking_v1`.
+  - Automated state transitions:
+    - **`Unread`**: Outside-staff message awaiting staff response (`unread_count`, `unread_installation`, `unread_troubleshoot`, `unread_sat`).
+    - **`Acknowledged`**: Automatically transitioned when any active staff member in `wa_staff` **reacts** with an emoji or **replies** under that message (quoted reply, shared ticket/CR# ID, or recent thread); remains in the acknowledged list with responder proof (`acked_by`, `acked_at`, `ack_type`, `ack_note`).
+    - **`Solved`**: Automatically transitioned when a staff member writes **`solved` / `done` / `resolved` / `fixed` / `clear` / `সমাধান` / `হয়েছে`** under that thread (`solved_by`, `solved_at`, `solve_note`), or via `POST /api/whatsapp/messages/<id>/ack`.
+- **Main Dashboard Outside-Staff Tracker Table & Unanswered Counts ([static/index.html](file:///D:/AI-Projects/NGNC-Dashboard/static/index.html), [static/style.css](file:///D:/AI-Projects/NGNC-Dashboard/static/style.css), [static/script.js](file:///D:/AI-Projects/NGNC-Dashboard/static/script.js), [static/sw.js](file:///D:/AI-Projects/NGNC-Dashboard/static/sw.js))**:
+  - Updated **WhatsApp OPS** quick widget to show unanswered outside-staff counts (`unread_count`, `unread_installation`, `unread_troubleshoot`, `unread_sat`) with alert highlighting and deep links (`?ack=unread`).
+  - Added **`WhatsApp Outside-Staff Request Tracker`** database table on the Main Dashboard with live `All Outside` / `Unread` / `Acknowledged` / `Solved` filter chips, channel filter, staff response proof, and `Ack` / `Solve` / `+ Task` / `Reply` actions.
+  - Bumped PWA Service Worker cache (`static/sw.js` → `ngnc-tasks-pwa-v10`).
+- **WhatsApp OPS Console & Android Companion Parity ([static/whatsapp/index.html](file:///D:/AI-Projects/NGNC-Dashboard/static/whatsapp/index.html), [ApiClient.kt](file:///D:/AI-Projects/NGNC-Dashboard/android_app/app/src/main/java/com/link3/ngncdashboard/ApiClient.kt), [MainActivity.kt](file:///D:/AI-Projects/NGNC-Dashboard/android_app/app/src/main/java/com/link3/ngncdashboard/MainActivity.kt))**:
+  - Added `Unread (Outside)`, `Acknowledged`, `Solved`, `Install Unread`, `T-Shoot Unread`, and `SAT Unread` KPIs, `Outside-Staff Only` & status filter controls, Card/Table view toggle, and `UNREAD`/`ACKNOWLEDGED`/`SOLVED` badges with manual Ack/Solved actions across Web and Android (`versionCode = 11100`).
+- **Versioned Artifacts (`v1.11.0`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.11.0.exe`
+  - `builds/NGNC-Dashboard-Android-v1.11.0.apk`
+
+---
+
 ## v1.10.8 (2026-12-01) — Main Dashboard `WhatsApp OPS` Quick Launcher & Category Counter Widget
 
 ### Additions

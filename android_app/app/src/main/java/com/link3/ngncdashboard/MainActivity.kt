@@ -500,6 +500,18 @@ fun MainDashboardScreen(
                             toastIsError = true
                         }
                     }
+                },
+                onAckStatus = { msgId, st ->
+                    scope.launch {
+                        try {
+                            toastMsg = api.setWhatsappAckStatus(msgId, st)
+                            toastIsError = false
+                            refreshAll()
+                        } catch (e: Exception) {
+                            toastMsg = e.message ?: "Update failed"
+                            toastIsError = true
+                        }
+                    }
                 }
             )
         }
@@ -950,7 +962,8 @@ fun WhatsAppOpsTab(
     feed: WaFeedSnapshot?,
     selectedDomain: String,
     onSelectDomain: (String) -> Unit,
-    onCreateTask: (Int) -> Unit
+    onCreateTask: (Int) -> Unit,
+    onAckStatus: (Int, String) -> Unit
 ) {
     LazyColumn(
         modifier = modifier
@@ -973,12 +986,18 @@ fun WhatsAppOpsTab(
                     ) {
                         Text("WA Bridge: ${feed?.bridgeStatus ?: "checking"}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = SkyBlue)
                         Text(
-                            "Inst: ${feed?.todayInstallation ?: 0} · TS: ${feed?.todayTroubleshoot ?: 0} · SAT: ${feed?.todaySat ?: 0}",
-                            fontSize = 12.sp,
+                            "Unread: ${feed?.unreadCount ?: 0} · Ack: ${feed?.acknowledgedCount ?: 0} · Done: ${feed?.solvedCount ?: 0}",
+                            fontSize = 11.sp,
                             color = Emerald,
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    Text(
+                        "Unread — Inst: ${feed?.todayInstallation ?: 0} · TS: ${feed?.todayTroubleshoot ?: 0} · SAT: ${feed?.todaySat ?: 0}",
+                        fontSize = 11.sp,
+                        color = Color(0xFF94A3B8),
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf("relevant" to "All", "installation" to "Install", "troubleshoot" to "T-Shoot", "sat" to "SAT").forEach { (key, label) ->
@@ -1029,8 +1048,13 @@ fun WhatsAppOpsTab(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                "[${m.ngncDomain.uppercase()}] ${m.categoryLabel}",
-                                color = accent,
+                                "[${m.ackStatus.uppercase()}] [${m.ngncDomain.uppercase()}] ${m.categoryLabel}",
+                                color = when (m.ackStatus) {
+                                    "solved" -> Emerald
+                                    "acknowledged" -> OrangeBreak
+                                    "unread" -> Color(0xFFF87171)
+                                    else -> accent
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1043,6 +1067,11 @@ fun WhatsAppOpsTab(
                             fontSize = 12.sp,
                             modifier = Modifier.padding(top = 2.dp)
                         )
+                        if (m.ackStatus == "acknowledged" && m.ackedBy.isNotEmpty()) {
+                            Text("Acked by ${m.ackedBy}", color = OrangeBreak, fontSize = 11.sp)
+                        } else if (m.ackStatus == "solved" && m.solvedBy.isNotEmpty()) {
+                            Text("Solved by ${m.solvedBy}", color = Emerald, fontSize = 11.sp)
+                        }
                         if (m.extractedIds.isNotEmpty()) {
                             Text(
                                 "IDs: ${m.extractedIds.joinToString(", ")}",
@@ -1059,9 +1088,25 @@ fun WhatsAppOpsTab(
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (!m.isStaffSender && m.ackStatus == "unread") {
+                                OutlinedButton(
+                                    onClick = { onAckStatus(m.id, "acknowledged") },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Ack", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OrangeBreak)
+                                }
+                            }
+                            if (!m.isStaffSender && m.ackStatus != "solved") {
+                                OutlinedButton(
+                                    onClick = { onAckStatus(m.id, "solved") },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Solved", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Emerald)
+                                }
+                            }
                             if (m.linkedTaskId.isNotEmpty()) {
                                 Text("Linked: ${m.linkedTaskId}", color = Color(0xFFD8B4FE), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             } else {

@@ -488,6 +488,53 @@
                     <h3>No tasks found</h3>
                     <p>Change your search filters or start a new task using the control deck above.</p>
                 </div>
+
+                <!-- WhatsApp Outside-Staff Request Tracker Table -->
+                <section id="waTrackerSection" class="wa-tracker-section">
+                    <div class="wa-tracker-header">
+                        <div class="wa-tracker-title-block">
+                            <h3>
+                                <i data-lucide="message-square-warning" style="width: 18px; height: 18px; color: #34d399;"></i>
+                                WhatsApp Outside-Staff Request Tracker
+                            </h3>
+                            <span class="wa-tracker-sub">Every non-staff message in tracked NGNC groups &bull; Unread until staff reacts/replies &bull; Solved when staff writes <code>solved</code> / <code>done</code></span>
+                        </div>
+                        <div class="wa-tracker-kpis">
+                            <button type="button" class="wa-sla-chip active" data-wa-ack="ALL">All Outside <span id="waTrackerCntAll" class="wa-sla-cnt">0</span></button>
+                            <button type="button" class="wa-sla-chip chip-unread" data-wa-ack="unread">Unread <span id="waTrackerCntUnread" class="wa-sla-cnt">0</span></button>
+                            <button type="button" class="wa-sla-chip chip-ack" data-wa-ack="acknowledged">Acknowledged <span id="waTrackerCntAck" class="wa-sla-cnt">0</span></button>
+                            <button type="button" class="wa-sla-chip chip-solved" data-wa-ack="solved">Solved <span id="waTrackerCntSolved" class="wa-sla-cnt">0</span></button>
+                        </div>
+                    </div>
+                    <div class="wa-tracker-toolbar">
+                        <select id="waTrackerDomain" class="wa-tracker-select" title="Filter by Channel">
+                            <option value="relevant">All Tracked Groups</option>
+                            <option value="installation">Installation</option>
+                            <option value="troubleshoot">T-Shoot</option>
+                            <option value="sat">SAT</option>
+                        </select>
+                        <input type="text" id="waTrackerSearch" class="wa-tracker-search" placeholder="Filter by sender, CR#, client ID, message or staff responder...">
+                        <button type="button" id="btnWaTrackerRefresh" class="btn-wa-tracker-secondary">Refresh</button>
+                        <button type="button" id="btnWaTrackerConsole" class="btn-wa-tracker-primary">Open WhatsApp OPS</button>
+                    </div>
+                    <div class="tasks-table-layout wa-tracker-table-wrap">
+                        <table class="spreadsheet-table wa-tracker-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 11%;">Time</th>
+                                    <th style="width: 16%;">Group &amp; Domain</th>
+                                    <th style="width: 15%;">Outside Sender</th>
+                                    <th style="width: 28%;">Message Details</th>
+                                    <th style="width: 17%;">Staff Response &amp; SLA</th>
+                                    <th style="width: 13%;">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="waTrackerTableBody">
+                                <tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:1.2rem;">Loading outside-staff WhatsApp requests...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
             </main>
         </div>
     </div>

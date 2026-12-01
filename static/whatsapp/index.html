@@ -143,6 +143,17 @@
     .tag-id { font-family: 'JetBrains Mono', monospace; background: rgba(16,185,129,0.15); color: #34d399; border-color: rgba(16,185,129,0.35); }
     .tag-task { font-family: 'JetBrains Mono', monospace; background: rgba(168,85,247,0.18); color: #d8b4fe; border-color: rgba(168,85,247,0.4); }
     .tag-res { background: rgba(34,197,94,0.16); color: #4ade80; border-color: rgba(34,197,94,0.35); }
+    .tag-unread { background: rgba(239,68,68,0.2); color: #fca5a5; border-color: rgba(239,68,68,0.5); }
+    .tag-ack { background: rgba(245,158,11,0.18); color: #fcd34d; border-color: rgba(245,158,11,0.45); }
+    .tag-solved { background: rgba(34,197,94,0.2); color: #86efac; border-color: rgba(34,197,94,0.45); }
+    .tag-staff { background: rgba(20,184,166,0.16); color: #5eead4; border-color: rgba(20,184,166,0.4); }
+    .sla-proof-line {
+      font-size: 11px; color: #cbd5e1; background: rgba(15,23,42,0.55);
+      border-left: 3px solid rgba(148,163,184,0.35); padding: 4px 8px; border-radius: 6px; margin-bottom: 6px;
+    }
+    .sla-proof-line.ack { border-left-color: #f59e0b; }
+    .sla-proof-line.solved { border-left-color: #22c55e; }
+    .sla-proof-line.unread { border-left-color: #ef4444; color: #fca5a5; }
     .msg-body {
       font-size: 14px; line-height: 1.48; color: #f8fafc; white-space: pre-wrap; word-break: break-word;
       margin: 6px 0 8px;
@@ -207,11 +218,13 @@
     <div id="toastBar" class="banner-err hidden" style="background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.4);color:#6ee7b7;"></div>
 
     <section class="kpi-grid">
-      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('relevant')"><div class="kpi-lbl">Today Relevant</div><div class="kpi-val" id="kpiRelevant" style="color:#38bdf8;">0</div></div>
-      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('installation')"><div class="kpi-lbl">Installation</div><div class="kpi-val" id="kpiInstall" style="color:#34d399;">0</div></div>
-      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('troubleshoot')"><div class="kpi-lbl">Troubleshoot</div><div class="kpi-val" id="kpiTshoot" style="color:#fb923c;">0</div></div>
-      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('sat')"><div class="kpi-lbl">SAT</div><div class="kpi-val" id="kpiSat" style="color:#c084fc;">0</div></div>
-      <div class="kpi"><div class="kpi-lbl">Needs Task Link</div><div class="kpi-val" id="kpiUnlinked" style="color:#f87171;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="setAckFilter('unread')"><div class="kpi-lbl">Unread (Outside)</div><div class="kpi-val" id="kpiRelevant" style="color:#f87171;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="setAckFilter('acknowledged')"><div class="kpi-lbl">Acknowledged</div><div class="kpi-val" id="kpiAck" style="color:#fbbf24;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="setAckFilter('solved')"><div class="kpi-lbl">Solved</div><div class="kpi-val" id="kpiSolved" style="color:#4ade80;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('installation')"><div class="kpi-lbl">Install Unread</div><div class="kpi-val" id="kpiInstall" style="color:#34d399;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('troubleshoot')"><div class="kpi-lbl">T-Shoot Unread</div><div class="kpi-val" id="kpiTshoot" style="color:#fb923c;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('sat')"><div class="kpi-lbl">SAT Unread</div><div class="kpi-val" id="kpiSat" style="color:#c084fc;">0</div></div>
+      <div class="kpi"><div class="kpi-lbl">Needs Task Link</div><div class="kpi-val" id="kpiUnlinked" style="color:#38bdf8;">0</div></div>
       <div class="kpi" style="cursor:pointer;" onclick="document.getElementById('btnGroupsModal').click()"><div class="kpi-lbl">Tagged Groups</div><div class="kpi-val" id="kpiGroups" style="color:#c084fc;">0</div></div>
     </section>
 
@@ -222,7 +235,18 @@
       <button class="chip" data-domain="sat">SAT Only</button>
       <button class="chip" data-domain="all">All Messages</button>
 
-      <select id="groupFilter" style="max-width:230px;">
+      <select id="ackFilter" style="max-width:165px;" title="Staff Response Filter">
+        <option value="">All Statuses</option>
+        <option value="unread">Unread (No Staff Reply)</option>
+        <option value="acknowledged">Acknowledged (Waiting)</option>
+        <option value="solved">Solved</option>
+        <option value="open">All Open (Unread+Ack)</option>
+      </select>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;" title="Show only messages written by outside (non-staff) members">
+        <input type="checkbox" id="outsideOnly" checked> Outside-Staff Only
+      </label>
+
+      <select id="groupFilter" style="max-width:210px;">
         <option value="">All Active Groups</option>
       </select>
       <select id="hoursFilter">
@@ -237,7 +261,8 @@
       <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;">
         <input type="checkbox" id="unlinkedOnly"> Unlinked Only
       </label>
-      <input id="searchBox" placeholder="Search CR#, Client ID, OLT, VLAN, message..." style="flex:1;min-width:210px;">
+      <input id="searchBox" placeholder="Search CR#, Client ID, sender, staff responder..." style="flex:1;min-width:200px;">
+      <button id="btnViewToggle" title="Toggle Cards / Database Table">Table View</button>
       <button id="btnRefreshFeed" class="btn-primary">Refresh</button>
     </section>
 
@@ -414,12 +439,14 @@
     const state = {
       domain: 'relevant',
       live: true,
+      tableView: false,
       timer: null,
       qrTimer: null,
       groups: [],
       staff: [],
       teams: [],
       editStaffId: null,
+      lastMessages: [],
     };
 
     const currentUser = (() => {
@@ -448,10 +475,12 @@
         const data = await res.json();
         const b = data.bridge || {};
         const st = data.stats || {};
-        document.getElementById('kpiRelevant').textContent = st.today_relevant ?? 0;
-        document.getElementById('kpiInstall').textContent = st.today_installation ?? 0;
-        document.getElementById('kpiTshoot').textContent = st.today_troubleshoot ?? 0;
-        document.getElementById('kpiSat').textContent = st.today_sat ?? 0;
+        document.getElementById('kpiRelevant').textContent = st.unread_count ?? st.today_relevant ?? 0;
+        document.getElementById('kpiAck').textContent = st.acknowledged_count ?? 0;
+        document.getElementById('kpiSolved').textContent = st.solved_count ?? 0;
+        document.getElementById('kpiInstall').textContent = st.unread_installation ?? st.today_installation ?? 0;
+        document.getElementById('kpiTshoot').textContent = st.unread_troubleshoot ?? st.today_troubleshoot ?? 0;
+        document.getElementById('kpiSat').textContent = st.unread_sat ?? st.today_sat ?? 0;
         document.getElementById('kpiUnlinked').textContent = st.unlinked_actionable ?? 0;
         document.getElementById('kpiGroups').textContent = `${st.tagged_groups ?? 0}/${st.total_groups ?? 0}`;
         document.getElementById('grpCount').textContent = st.total_groups ?? 0;
@@ -472,20 +501,92 @@
       } catch (_) {}
     }
 
+    function setAckFilter(val) {
+      const sel = document.getElementById('ackFilter');
+      if (sel) sel.value = val || '';
+      if (val) document.getElementById('outsideOnly').checked = true;
+      loadMessages();
+    }
+
     async function loadMessages() {
       const chatJid = document.getElementById('groupFilter').value;
       const hours = document.getElementById('hoursFilter').value;
       const unlinked = document.getElementById('unlinkedOnly').checked ? '1' : '0';
       const taggedOnly = document.getElementById('taggedOnly').checked ? '1' : '0';
+      const outsideOnly = document.getElementById('outsideOnly').checked ? '1' : '0';
+      const ackStatus = document.getElementById('ackFilter').value;
       const q = document.getElementById('searchBox').value.trim();
-      const qs = new URLSearchParams({ domain: state.domain, hours, unlinked, tagged_only: taggedOnly, limit: '150' });
+      const qs = new URLSearchParams({
+        domain: state.domain,
+        hours,
+        unlinked,
+        tagged_only: taggedOnly,
+        only_outside: outsideOnly,
+        limit: '150',
+      });
+      if (ackStatus) qs.set('ack_status', ackStatus);
       if (chatJid) qs.set('chat_jid', chatJid);
       if (q) qs.set('q', q);
 
       const res = await fetch('/api/whatsapp/messages?' + qs.toString());
       if (!res.ok) return;
       const data = await res.json();
-      renderMessages(data.messages || []);
+      state.lastMessages = data.messages || [];
+      renderMessages(state.lastMessages);
+    }
+
+    async function setMsgAckStatus(msgId, status) {
+      let note = '';
+      if (status === 'solved') {
+        const entered = prompt('Optional resolution note (leave blank for "Solved by staff"):', '');
+        if (entered === null) return;
+        note = entered.trim();
+      }
+      const res = await fetch(`/api/whatsapp/messages/${msgId}/ack`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, note }),
+      });
+      if (!res.ok) {
+        showToast('Failed to update status', true);
+        return;
+      }
+      showToast(`Message #${msgId} marked as ${status.toUpperCase()}`);
+      loadStatus();
+      loadMessages();
+    }
+
+    function renderSlaInfo(m) {
+      const st = String(m.ack_status || (m.is_staff_sender ? 'staff_msg' : 'unread')).toLowerCase();
+      if (m.is_staff_sender || st === 'staff_msg') {
+        return {
+          badge: '<span class="tag tag-staff">STAFF MSG</span>',
+          proof: '',
+          st,
+        };
+      }
+      if (st === 'solved') {
+        const note = m.solve_note ? ` — "${esc(String(m.solve_note).slice(0, 120))}"` : '';
+        return {
+          badge: '<span class="tag tag-solved">SOLVED</span>',
+          proof: `<div class="sla-proof-line solved">Solved by <strong>${esc(m.solved_by || m.acked_by || 'Staff')}</strong>${note} <span style="color:var(--muted);">(${esc(m.solved_at || '')})</span></div>`,
+          st,
+        };
+      }
+      if (st === 'acknowledged') {
+        const via = m.ack_type === 'reaction' ? 'reacted' : (m.ack_type === 'manual' ? 'acked manually' : 'replied');
+        const note = m.ack_note ? ` — "${esc(String(m.ack_note).slice(0, 120))}"` : '';
+        return {
+          badge: '<span class="tag tag-ack">ACKNOWLEDGED</span>',
+          proof: `<div class="sla-proof-line ack">Acknowledged: <strong>${esc(m.acked_by || 'Staff')}</strong> ${via}${note} <span style="color:var(--muted);">(${esc(m.acked_at || '')})</span> &bull; Waiting for "solved" / "done"</div>`,
+          st,
+        };
+      }
+      return {
+        badge: '<span class="tag tag-unread">UNREAD</span>',
+        proof: '<div class="sla-proof-line unread">Unanswered outside-staff request — waiting for staff reaction or reply</div>',
+        st,
+      };
     }
 
     function renderMessages(list) {
@@ -496,6 +597,43 @@
         </div>`;
         return;
       }
+
+      if (state.tableView) {
+        const rowsHtml = list.map((m) => {
+          const sla = renderSlaInfo(m);
+          const domLbl = m.ngnc_domain === 'installation' ? 'INSTALL' : (m.ngnc_domain === 'troubleshoot' ? 'TSHOOT' : (m.ngnc_domain === 'sat' ? 'SAT' : String(m.group_tag || 'GENERAL').toUpperCase()));
+          const dispName = m.staff_name || m.sender_name || m.sender_phone || 'Member';
+          const proofTxt = m.is_staff_sender
+            ? 'Staff post'
+            : (sla.st === 'solved'
+                ? `Solved by ${esc(m.solved_by || 'Staff')} (${esc(m.solved_at || '')})`
+                : (sla.st === 'acknowledged'
+                    ? `${esc(m.acked_by || 'Staff')} (${esc(m.ack_type || 'reply')}) ${esc(m.acked_at || '')}`
+                    : 'No staff reaction/reply yet'));
+          const btns = [
+            !m.linked_task_id ? `<button class="btn-green" onclick="createTaskFromMsg(${m.id}, 'In Progress')">+Task</button>` : `<span class="tag tag-task">${esc(m.linked_task_id)}</span>`,
+            !m.is_staff_sender && sla.st === 'unread' ? `<button onclick="setMsgAckStatus(${m.id}, 'acknowledged')">Ack</button>` : '',
+            !m.is_staff_sender && sla.st !== 'solved' ? `<button class="btn-green" onclick="setMsgAckStatus(${m.id}, 'solved')">Solved</button>` : '',
+            `<button onclick="replyToWa('${esc(m.chat_jid)}', '${esc(m.chat_title)}', ${m.id})">Reply</button>`,
+          ].join(' ');
+          return `<tr>
+            <td style="white-space:nowrap;">${esc(m.created_at)}</td>
+            <td><strong>${esc(domLbl)}</strong><br><span style="color:var(--muted);">${esc(m.chat_title)}</span></td>
+            <td><strong>${esc(dispName)}</strong><br><span style="color:var(--muted);">${esc(m.sender_phone || '')}</span></td>
+            <td style="max-width:340px;white-space:pre-wrap;word-break:break-word;">${esc(m.body)}</td>
+            <td>${sla.badge}<br><span style="font-size:11px;color:var(--muted);">${proofTxt}</span></td>
+            <td><div style="display:flex;gap:4px;flex-wrap:wrap;">${btns}</div></td>
+          </tr>`;
+        }).join('');
+        el.innerHTML = `<div class="msg-card" style="overflow:auto;padding:8px 12px;">
+          <table>
+            <thead><tr><th>Time</th><th>Channel / Group</th><th>Sender</th><th>Message</th><th>Status &amp; Staff SLA</th><th>Actions</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>`;
+        return;
+      }
+
       el.innerHTML = list.map((m) => {
         const isInst = m.ngnc_domain === 'installation';
         const domBadge = isInst
@@ -505,6 +643,7 @@
               : (m.ngnc_domain === 'sat'
                   ? `<span class="tag tag-task">SAT</span>`
                   : `<span class="tag tag-cat">GENERAL</span>`));
+        const sla = renderSlaInfo(m);
         const idsHtml = (m.extracted_ids || []).map((id) => `<span class="tag tag-id">ID: ${esc(id)}</span>`).join(' ');
         const meta = m.extracted_meta || {};
         const metaHtml = [
@@ -517,6 +656,10 @@
           ? `<span class="tag tag-task">Linked: ${esc(m.linked_task_id)}</span>`
           : `<button class="btn-green" onclick="createTaskFromMsg(${m.id}, 'In Progress')">+ Start Task</button>
              <button onclick="createTaskFromMsg(${m.id}, 'Pending')">+ Pending</button>`;
+        const ackButtons = m.is_staff_sender
+          ? ''
+          : `${sla.st === 'unread' ? `<button style="border-color:rgba(245,158,11,0.5);color:#fcd34d;" onclick="setMsgAckStatus(${m.id}, 'acknowledged')">Acknowledge</button>` : ''}
+             ${sla.st !== 'solved' ? `<button class="btn-green" onclick="setMsgAckStatus(${m.id}, 'solved')">Mark Solved</button>` : ''}`;
         const staffBadge = m.staff_name
           ? ` <span class="tag tag-cat" style="background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.4);color:#6ee7b7;">${esc(m.staff_designation || 'Staff')}${m.staff_emp_code ? ' · ' + esc(m.staff_emp_code) : ''}</span>`
           : '';
@@ -528,6 +671,7 @@
           <article class="msg-card ${esc(m.ngnc_domain)}">
             <div class="msg-head">
               <div class="msg-meta">
+                ${sla.badge}
                 ${domBadge}
                 <span class="tag tag-cat">${esc(m.category_label || m.issue_category)}</span>
                 <strong style="color:#e2e8f0;">${esc(m.chat_title)}</strong>
@@ -536,11 +680,13 @@
               <span style="font-size:11px;color:var(--muted);">${esc(m.created_at)}</span>
             </div>
             <div class="msg-body">${esc(m.body)}</div>
+            ${sla.proof}
             <div class="msg-foot">
               <span>From: <strong style="color:#cbd5e1;">${who}</strong></span>
               <div class="msg-btns">
+                ${ackButtons}
                 ${linkedHtml}
-                <button onclick="replyToWa('${esc(m.chat_jid)}', '${esc(m.chat_title)}')">Reply in WA</button>
+                <button onclick="replyToWa('${esc(m.chat_jid)}', '${esc(m.chat_title)}', ${m.id})">Reply in WA</button>
               </div>
             </div>
           </article>
@@ -566,13 +712,15 @@
       loadStatus();
     }
 
-    async function replyToWa(jid, title) {
+    async function replyToWa(jid, title, replyMsgId = null) {
       const text = prompt(`Reply to WhatsApp chat "${title}":`);
       if (!text || !text.trim()) return;
+      const payload = { jid, text: text.trim() };
+      if (replyMsgId) payload.reply_to_msg_id = replyMsgId;
       const res = await fetch('/api/whatsapp/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jid, text: text.trim() }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -580,6 +728,7 @@
         return;
       }
       showToast(`Sent reply to ${title}`);
+      loadStatus();
       loadMessages();
     }
 
@@ -896,6 +1045,13 @@
     document.getElementById('groupFilter').addEventListener('change', loadMessages);
     document.getElementById('hoursFilter').addEventListener('change', loadMessages);
     document.getElementById('unlinkedOnly').addEventListener('change', loadMessages);
+    document.getElementById('ackFilter').addEventListener('change', loadMessages);
+    document.getElementById('outsideOnly').addEventListener('change', loadMessages);
+    document.getElementById('btnViewToggle').addEventListener('click', (e) => {
+      state.tableView = !state.tableView;
+      e.target.textContent = state.tableView ? 'Card View' : 'Table View';
+      renderMessages(state.lastMessages);
+    });
     document.getElementById('btnAddGroup').addEventListener('click', addGroup);
     document.getElementById('groupModalSearch').addEventListener('input', renderGroupsTable);
     document.getElementById('groupModalTagFilter').addEventListener('change', renderGroupsTable);
@@ -1227,7 +1383,13 @@
     document.getElementById('btnRefreshStaffReport').addEventListener('click', loadStaffReport);
 
     (async () => {
-      const pDomain = new URLSearchParams(window.location.search).get('domain');
+      const sp = new URLSearchParams(window.location.search);
+      const pDomain = sp.get('domain');
+      const pAck = sp.get('ack');
+      if (pAck) {
+        const ackEl = document.getElementById('ackFilter');
+        if (ackEl) ackEl.value = pAck;
+      }
       const pathInit = window.location.pathname.endsWith('/troubleshoot')
         ? 'troubleshoot'
         : (window.location.pathname.endsWith('/installation')

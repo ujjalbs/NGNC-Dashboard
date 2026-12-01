@@ -105,7 +105,11 @@ data class WaMessageItem(
     val categoryLabel: String,
     val extractedIds: List<String>,
     val linkedTaskId: String,
-    val createdAt: String
+    val createdAt: String,
+    val isStaffSender: Boolean = false,
+    val ackStatus: String = "unread",
+    val ackedBy: String = "",
+    val solvedBy: String = ""
 )
 
 data class WaFeedSnapshot(
@@ -113,6 +117,9 @@ data class WaFeedSnapshot(
     val todayInstallation: Int,
     val todayTroubleshoot: Int,
     val todaySat: Int,
+    val unreadCount: Int,
+    val acknowledgedCount: Int,
+    val solvedCount: Int,
     val unlinkedCount: Int,
     val messages: List<WaMessageItem>
 )
@@ -487,7 +494,7 @@ class ApiClient(context: Context, initialBaseUrl: String) {
             }
         }
         val taggedParam = if (domain == "all") "0" else "1"
-        val msgReq = Request.Builder().url(url("/api/whatsapp/messages?domain=${URLEncoder.encode(domain, "UTF-8")}&tagged_only=$taggedParam&limit=60")).get().build()
+        val msgReq = Request.Builder().url(url("/api/whatsapp/messages?domain=${URLEncoder.encode(domain, "UTF-8")}&tagged_only=$taggedParam&only_outside=1&limit=60")).get().build()
         client.newCall(msgReq).execute().use { r ->
             if (!r.isSuccessful) throw RuntimeException("WhatsApp feed error (${r.code})")
             val j = JSONObject(r.body?.string() ?: "{}")
@@ -510,18 +517,37 @@ class ApiClient(context: Context, initialBaseUrl: String) {
                         categoryLabel = m.optString("category_label", ""),
                         extractedIds = ids,
                         linkedTaskId = m.optString("linked_task_id", ""),
-                        createdAt = m.optString("created_at", "")
+                        createdAt = m.optString("created_at", ""),
+                        isStaffSender = m.optInt("is_staff_sender", 0) == 1,
+                        ackStatus = m.optString("ack_status", "unread"),
+                        ackedBy = m.optString("acked_by", ""),
+                        solvedBy = m.optString("solved_by", "")
                     )
                 )
             }
             WaFeedSnapshot(
                 bridgeStatus = bStatus,
-                todayInstallation = st.optInt("today_installation", 0),
-                todayTroubleshoot = st.optInt("today_troubleshoot", 0),
-                todaySat = st.optInt("today_sat", 0),
+                todayInstallation = st.optInt("unread_installation", st.optInt("today_installation", 0)),
+                todayTroubleshoot = st.optInt("unread_troubleshoot", st.optInt("today_troubleshoot", 0)),
+                todaySat = st.optInt("unread_sat", st.optInt("today_sat", 0)),
+                unreadCount = st.optInt("unread_count", 0),
+                acknowledgedCount = st.optInt("acknowledged_count", 0),
+                solvedCount = st.optInt("solved_count", 0),
                 unlinkedCount = st.optInt("unlinked_actionable", 0),
                 messages = items
             )
+        }
+    }
+
+    suspend fun setWhatsappAckStatus(msgId: Int, status: String): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("status", status)
+        }.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder().url(url("/api/whatsapp/messages/$msgId/ack")).post(payload).build()
+        client.newCall(req).execute().use { r ->
+            val j = JSONObject(r.body?.string() ?: "{}")
+            if (!r.isSuccessful) throw RuntimeException(j.optString("message", "Failed (${r.code})"))
+            "Marked WA #$msgId as ${status.uppercase()}"
         }
     }
 

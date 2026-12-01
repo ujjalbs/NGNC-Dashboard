@@ -2704,8 +2704,15 @@ def get_dashboard_state():
         ncss_summary = database.db_get_ncss_summary()
         try:
             wa_summary = database.db_get_wa_stats()
+            wa_outside_messages = database.db_get_wa_messages(
+                domain="relevant",
+                only_outside=True,
+                hours=168,
+                limit=100,
+            )
         except Exception:
             wa_summary = {}
+            wa_outside_messages = []
 
         return jsonify({
             "tasks": filtered_tasks,
@@ -2714,7 +2721,8 @@ def get_dashboard_state():
             "shifts": shifts,
             "duty_status": duty_status,
             "ncss_summary": ncss_summary,
-            "wa_summary": wa_summary
+            "wa_summary": wa_summary,
+            "wa_outside_messages": wa_outside_messages,
         })
     except Exception as e:
         print(f"Error loading dashboard state: {e}")
@@ -3161,6 +3169,14 @@ def wa_internal_ingest():
     return jsonify({"ok": True, "inserted": inserted})
 
 
+@app.route("/api/whatsapp/internal/events", methods=["POST"])
+def wa_internal_events():
+    data = request.json or {}
+    events = data.get("events") or []
+    res = database.db_process_wa_events(events)
+    return jsonify({"ok": True, **res})
+
+
 @app.route("/api/whatsapp/internal/groups", methods=["POST"])
 def wa_internal_groups():
     data = request.json or {}
@@ -3387,6 +3403,8 @@ def wa_messages():
     hours = int(request.args.get("hours") or 72)
     unlinked = request.args.get("unlinked", "0") == "1"
     tagged_only = request.args.get("tagged_only", "0") == "1"
+    only_outside = request.args.get("only_outside", "0") == "1"
+    ack_status = (request.args.get("ack_status") or "").strip().lower()
     limit = int(request.args.get("limit") or 150)
 
     msgs = database.db_get_wa_messages(
@@ -3397,10 +3415,28 @@ def wa_messages():
         hours=hours,
         only_unlinked=unlinked,
         tagged_only=tagged_only,
+        only_outside=only_outside,
+        ack_status=ack_status,
         limit=limit,
     )
     stats = database.db_get_wa_stats()
     return jsonify({"ok": True, "messages": msgs, "stats": stats})
+
+
+@app.route("/api/whatsapp/messages/<int:msg_id>/ack", methods=["POST"])
+def wa_message_ack(msg_id):
+    data = request.json or {}
+    status = (data.get("status") or "acknowledged").strip().lower()
+    note = (data.get("note") or "").strip()
+    auth_name = (getattr(g, "auth_user", {}) or {}).get("name") or "NGNC Operator"
+    actor = (data.get("actor") or auth_name).strip()
+    try:
+        updated = database.db_set_wa_message_ack_status(msg_id, status=status, actor_name=actor, note=note)
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+    if not updated:
+        return jsonify({"ok": False, "message": "WhatsApp message not found."}), 404
+    return jsonify({"ok": True, "message": updated, "stats": database.db_get_wa_stats()})
 
 
 @app.route("/api/whatsapp/send", methods=["POST"])
@@ -3408,10 +3444,18 @@ def wa_send():
     data = request.json or {}
     jid = (data.get("jid") or "").strip()
     text = (data.get("text") or "").strip()
+    reply_msg_id = data.get("reply_to_msg_id")
     if not jid or not text:
         return jsonify({"ok": False, "message": "Group/chat JID and message text are required."}), 400
     try:
         code, resp = _wa_bridge_request("POST", "/send", payload={"jid": jid, "text": text}, timeout=10)
+        if code == 200 and reply_msg_id:
+            try:
+                auth_name = (getattr(g, "auth_user", {}) or {}).get("name") or "NGNC Operator"
+                new_status = "solved" if database._is_staff_solve_text(text) else "acknowledged"
+                database.db_set_wa_message_ack_status(int(reply_msg_id), status=new_status, actor_name=auth_name, note=text)
+            except Exception:
+                pass
         return jsonify(resp), code
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 503
