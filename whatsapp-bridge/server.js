@@ -430,7 +430,7 @@ async function connectWhatsApp(opts = {}) {
         }
       } else if (!pairingPhone) {
         try {
-          state.lastQrDataUrl = await QRCode.toDataURL(qr, { margin: 3, scale: 7, errorCorrectionLevel: 'M' });
+          state.lastQrDataUrl = await QRCode.toDataURL(qr, { margin: 4, scale: 8, errorCorrectionLevel: 'M' });
           state.lastQrAt = new Date().toISOString();
           state.qrAvailable = true;
           state.status = 'connecting';

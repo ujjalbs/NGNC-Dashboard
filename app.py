@@ -3134,7 +3134,10 @@ def whatsapp_redirect():
 
 @app.route("/whatsapp/")
 def whatsapp_index():
-    return send_from_directory("static/whatsapp", "index.html")
+    resp = send_from_directory("static/whatsapp", "index.html")
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 @app.route("/whatsapp/<path:path>")

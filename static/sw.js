@@ -4,7 +4,7 @@
  * Caches application shell while keeping dynamic API requests live
  */
 
-const CACHE_NAME = 'ngnc-tasks-pwa-v7';
+const CACHE_NAME = 'ngnc-tasks-pwa-v8';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
@@ -62,6 +62,20 @@ self.addEventListener('fetch', (event) => {
                     headers: { 'Content-Type': 'application/json' }
                 });
             })
+        );
+        return;
+    }
+
+    // For HTML / page navigations (including /whatsapp/), always use Network-First so deploys apply immediately
+    if (req.mode === 'navigate' || url.pathname === '/whatsapp/' || url.pathname.endsWith('.html')) {
+        event.respondWith(
+            fetch(req).then((networkResponse) => {
+                if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+                    const copy = networkResponse.clone();
+                    caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+                }
+                return networkResponse;
+            }).catch(() => caches.match(req).then((r) => r || caches.match('/index.html') || caches.match('/')))
         );
         return;
     }

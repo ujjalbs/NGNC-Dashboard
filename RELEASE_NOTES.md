@@ -2,6 +2,19 @@
 
 ---
 
+## v1.10.4 (2026-12-01) — Service Worker Network-First HTML Fix & Crisp Fresh-QR Enforcement
+
+### Fixes
+- **Bypassed Stale Service Worker HTML Cache (`static/sw.js`, `app.py`)**:
+  - Updated `sw.js` (`ngnc-tasks-pwa-v8`) to serve HTML navigations and `/whatsapp/` strictly **Network-First**, and set `Cache-Control: no-store` on `/whatsapp/` so users always receive the updated WhatsApp Pairing UI immediately without stale cache holding old `v1.10.2` HTML.
+- **Fresh-QR & Scan Readability Improvements (`whatsapp-bridge/server.js`, `static/whatsapp/index.html`)**:
+  - Increased QR PNG padding & size (`margin: 4`, `scale: 8`, `264x264` display), lowered QR poll interval to `1s`, and automatically triggers a fresh QR if an existing QR is older than `12s` when opening **Connect / QR**.
+- **Versioned Artifacts (`v1.10.4`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.4.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.4.apk`
+
+---
+
 ## v1.10.3 (2026-12-01) — Specific Number Pairing Code Mode & QR Scan Validity Fix
 
 ### Improvements & Fixes

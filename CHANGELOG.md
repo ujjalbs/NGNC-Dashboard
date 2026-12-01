@@ -3,6 +3,11 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.10.4] - 2026-12-01
+### Fixed
+- **Service Worker & Cache Busting**: Bumped `static/sw.js` to `ngnc-tasks-pwa-v8` with Network-First handling for HTML navigations and `/whatsapp/`, plus `Cache-Control: no-store` in `app.py` so updated WhatsApp UI takes effect immediately.
+- **QR Freshness & Scan Quality**: Increased QR `margin: 4` / `scale: 8`, shortened UI poll interval to `1s`, and auto-restarts QR generation when opening **Connect / QR** if the cached QR is older than `12s`.
+
 ## [1.10.3] - 2026-12-01
 ### Added & Fixed
 - **Specific-Number Pairing Code Mode**: Added `POST /api/whatsapp/pairing-code` (`/pairing-code` in `whatsapp-bridge/server.js`) and UI **Link via Code** flow (`static/whatsapp/index.html`) calling `sock.requestPairingCode(digits)` for pairing a specific WhatsApp number without needing QR camera scanning, plus optional `target_phone` lock on QR linking.

@@ -265,7 +265,7 @@
       </div>
 
       <div id="qrImageWrap" class="hidden">
-        <div class="qr-box"><img id="qrImage" src="" alt="WhatsApp QR" style="width:244px;height:244px;display:block;image-rendering:pixelated;"></div>
+        <div class="qr-box"><img id="qrImage" src="" alt="WhatsApp QR" style="width:264px;height:264px;display:block;image-rendering:pixelated;"></div>
         <div id="qrFreshHint" style="font-size:11px;color:#94a3b8;margin-top:6px;">Open WhatsApp &rarr; Linked Devices &rarr; Link a Device &rarr; Scan QR</div>
       </div>
       <div id="qrEmptyMsg" style="padding:18px;color:#94a3b8;font-size:12px;">Enter your specific number above and click "Link via Code", or click "Connect / Generate QR".</div>
@@ -863,15 +863,16 @@
       document.getElementById('qrModal').classList.remove('hidden');
       await pollQr();
       try {
-        const sr = await fetch('/api/whatsapp/status');
-        const sd = sr.ok ? await sr.json() : {};
-        const st = sd?.bridge?.status || 'disconnected';
-        if (st !== 'connected' && !sd?.bridge?.qrAvailable && !sd?.bridge?.pairingCode) {
+        const sr = await fetch('/api/whatsapp/qr');
+        const qd = sr.ok ? await sr.json() : {};
+        const st = qd?.status || 'disconnected';
+        const qrAgeMs = qd?.generated_at ? (Date.now() - Date.parse(qd.generated_at)) : 999999;
+        if (st !== 'connected' && (!qd?.qr || qrAgeMs > 12000) && !qd?.pairingCode) {
           triggerWaConnect();
         }
       } catch (_) {}
       clearInterval(state.qrTimer);
-      state.qrTimer = setInterval(pollQr, 2500);
+      state.qrTimer = setInterval(pollQr, 1000);
     });
     document.getElementById('btnCloseQr').addEventListener('click', () => {
       document.getElementById('qrModal').classList.add('hidden');
