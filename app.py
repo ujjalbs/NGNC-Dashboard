@@ -2672,13 +2672,15 @@ def get_dashboard_state():
         roster = database.db_get_roster()
         shifts = database.db_get_shifts()
         duty_status = compute_duty_status_payload()
+        ncss_summary = database.db_get_ncss_summary()
         
         return jsonify({
             "tasks": filtered_tasks,
             "users": safe_users,
             "roster": roster,
             "shifts": shifts,
-            "duty_status": duty_status
+            "duty_status": duty_status,
+            "ncss_summary": ncss_summary
         })
     except Exception as e:
         print(f"Error loading dashboard state: {e}")
@@ -2969,6 +2971,129 @@ def delete_project_route(project_id):
         return jsonify({"success": True, "message": "Project deleted."}), 200
     except Exception as e:
         return jsonify({"error": "error", "message": str(e)}), 500
+
+
+# --- NCSS Task Management Module Endpoints ---
+
+@app.route("/api/ncss-tasks", methods=["GET"])
+def get_ncss_tasks():
+    try:
+        tasks = database.db_get_all_ncss_tasks()
+        return jsonify(tasks), 200
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+@app.route("/api/ncss-tasks", methods=["POST"])
+def create_ncss_task():
+    try:
+        data = request.json or {}
+        description = (data.get("description") or "").strip()
+        if not description:
+            return jsonify({"error": "invalid_input", "message": "Task description is required."}), 400
+        category = (data.get("category") or "Other").strip()
+        assigned_to = (data.get("assigned_to") or "Unassigned").strip()
+        assigned_by = (data.get("assigned_by") or "").strip()
+        status = (data.get("status") or "").strip() or None
+        pending_reason = (data.get("pending_reason") or "").strip()
+
+        task = database.db_create_ncss_task(
+            description=description,
+            category=category,
+            assigned_to=assigned_to,
+            assigned_by=assigned_by,
+            status=status,
+            pending_reason=pending_reason
+        )
+        return jsonify({"success": True, "task": task}), 201
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+@app.route("/api/ncss-tasks/<task_id>", methods=["PUT"])
+def update_ncss_task(task_id):
+    try:
+        data = request.json or {}
+        wants_unassign = (
+            ("assigned_to" in data and str(data.get("assigned_to") or "").strip().lower() == "unassigned")
+            or str(data.get("status") or "").strip() == "Unassigned"
+        )
+        if wants_unassign:
+            claims = getattr(g, "auth_user", None) or {}
+            is_admin = claims.get("role") == "admin" or claims.get("u") == MASTER_ADMIN_USER
+            if not is_admin:
+                return jsonify({"error": "forbidden", "message": "Only Admin can unassign a task."}), 403
+
+        task = database.db_update_ncss_task(task_id, data)
+        if not task:
+            return jsonify({"error": "not_found", "message": "NCSS Task not found."}), 404
+        return jsonify({"success": True, "task": task}), 200
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+@app.route("/api/ncss-tasks/<task_id>", methods=["DELETE"])
+def delete_ncss_task(task_id):
+    try:
+        deleted = database.db_delete_ncss_task(task_id)
+        if not deleted:
+            return jsonify({"error": "not_found", "message": "NCSS Task not found."}), 404
+        return jsonify({"success": True, "message": "NCSS Task deleted."}), 200
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
+@app.route("/api/ncss-tasks/export", methods=["GET"])
+def export_ncss_tasks():
+    try:
+        tasks = database.db_get_all_ncss_tasks()
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "NCSS_Tasks"
+        headers = [
+            "Task ID", "Category", "Description", "Assigned To", "Assigned By",
+            "Assign Time", "Start Time", "End Time", "Duration",
+            "Status", "Pending Reason", "Latest Update", "Assignment History", "Last Updated"
+        ]
+        ws.append(headers)
+        header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
+        header_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+        center_align = Alignment(horizontal="center", vertical="center")
+        for col_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=1, column=col_idx)
+            c.fill = header_fill
+            c.font = header_font
+            c.alignment = center_align
+        for t in tasks:
+            ws.append([
+                t.get("id", ""),
+                t.get("category", "Other"),
+                t.get("description", ""),
+                t.get("assigned_to", ""),
+                t.get("assigned_by", ""),
+                t.get("assigned_time", ""),
+                t.get("start_time", ""),
+                t.get("end_time", ""),
+                t.get("duration", ""),
+                t.get("status", ""),
+                t.get("pending_reason", ""),
+                t.get("latest_update", ""),
+                t.get("assignment_history", ""),
+                t.get("last_updated", "")
+            ])
+        widths = [14, 24, 42, 20, 20, 20, 20, 20, 14, 14, 28, 36, 48, 20]
+        for idx, w in enumerate(widths, 1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
+
+        bio = io.BytesIO()
+        wb.save(bio)
+        bio.seek(0)
+        fname = f"ncss_tasks_{get_local_now().strftime('%Y%m%d_%H%M')}.xlsx"
+        return send_file(
+            bio,
+            as_attachment=True,
+            download_name=fname,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+    except Exception as e:
+        return jsonify({"error": "error", "message": str(e)}), 500
+
 
 if __name__ == "__main__":
     try:

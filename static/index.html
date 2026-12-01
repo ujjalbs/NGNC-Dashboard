@@ -9,7 +9,18 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <!-- Stylesheet -->
-    <link rel="stylesheet" href="style.css?v=1.3.9">
+    <!-- PWA & Mobile Web App Meta -->
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="NGNC Tasks">
+    <link rel="apple-touch-icon" href="/icons/icon-192.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+    <link rel="icon" type="image/png" sizes="64x64" href="/icons/favicon.png">
+    <link rel="shortcut icon" href="/favicon.ico">
+    <link rel="stylesheet" href="style.css?v=1.4.6">
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Chart.js -->
@@ -140,14 +151,41 @@
             <!-- Main Panel Content -->
             <main class="main-workspace">
                 
-                <!-- Horizontal Portal Quick Links Bar -->
-                <section class="horizontal-quick-links-bar" style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: 1.25rem 1.75rem; box-shadow: var(--shadow-md); backdrop-filter: blur(10px); z-index: 10;">
-                    <label class="panel-label" style="margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.4rem;">
-                        <i data-lucide="external-link" style="width: 14px; height: 14px; color: #38bdf8;"></i>
-                        Portal Quick Links
-                    </label>
-                    <div id="quickLinksContainer" style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; width: 100%;">
-                        <!-- Dynamic links list -->
+                <!-- Horizontal Portal Quick Links Bar + NCSS Task Widget -->
+                <section class="horizontal-quick-links-bar ncss-quick-links-layout" style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: 1.15rem 1.5rem; box-shadow: var(--shadow-md); backdrop-filter: blur(10px); z-index: 10;">
+                    <div class="quick-links-left-col">
+                        <label class="panel-label" style="margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.4rem;">
+                            <i data-lucide="external-link" style="width: 14px; height: 14px; color: #38bdf8;"></i>
+                            Portal Quick Links
+                        </label>
+                        <div id="quickLinksContainer" style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; width: 100%;">
+                            <!-- Dynamic links list -->
+                        </div>
+                    </div>
+
+                    <!-- NCSS Task Management Quick Launcher & Live Counters -->
+                    <div class="ncss-quick-widget">
+                        <button type="button" id="btnOpenNcssTasks" class="ncss-widget-launcher-btn" title="Open NCSS Task Management">
+                            <span style="display: inline-flex; align-items: center; gap: 0.45rem;">
+                                <i data-lucide="clipboard-list" style="width: 17px; height: 17px;"></i>
+                                <span>NCSS Tasks</span>
+                            </span>
+                            <i data-lucide="chevron-right" style="width: 15px; height: 15px; opacity: 0.85;"></i>
+                        </button>
+                        <div class="ncss-widget-counters">
+                            <button type="button" id="btnNcssWidgetUnassigned" class="ncss-counter-pill counter-unassigned" title="View Unassigned NCSS Tasks">
+                                <span class="ncss-counter-label">Unassigned</span>
+                                <span id="ncssWidgetUnassigned" class="ncss-counter-val">0</span>
+                            </button>
+                            <button type="button" id="btnNcssWidgetPending" class="ncss-counter-pill counter-pending" title="View Pending NCSS Tasks">
+                                <span class="ncss-counter-label">Pending</span>
+                                <span id="ncssWidgetPending" class="ncss-counter-val">0</span>
+                            </button>
+                            <button type="button" id="btnNcssWidgetToday" class="ncss-counter-pill counter-today" title="Today's Total NCSS Tasks">
+                                <span class="ncss-counter-label">Today Total</span>
+                                <span id="ncssWidgetToday" class="ncss-counter-val">0</span>
+                            </button>
+                        </div>
                     </div>
                 </section>
 
@@ -711,6 +749,281 @@
             </div>
         </div>
     </div>
+
+    <!-- NCSS Task Management Modal -->
+    <div id="ncssTasksModal" class="modal-overlay-deck hidden">
+        <div class="modal-content-deck roster-modal-full" style="display: flex; flex-direction: column;">
+            <div class="modal-header-deck" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+                <h3 style="display: flex; align-items: center; gap: 0.6rem; margin: 0;">
+                    <i data-lucide="clipboard-list" style="color: #2dd4bf;"></i> NCSS Task Management
+                </h3>
+                <div style="display: flex; align-items: center; gap: 0.65rem;">
+                    <button type="button" id="btnExportNcssTasks" class="btn-admin-submit" style="width: auto; margin: 0; padding: 0.5rem 0.95rem; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #38bdf8; font-weight: 600; font-size: 0.82rem; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.4rem; cursor: pointer;">
+                        <i data-lucide="download" style="width: 15px; height: 15px;"></i> Export Excel
+                    </button>
+                    <button type="button" id="btnToggleAddNcssForm" class="btn-admin-submit" style="width: auto; margin: 0; padding: 0.55rem 1.15rem; background: linear-gradient(135deg, #14b8a6, #0d9488); color: #fff; font-weight: 700; font-size: 0.85rem; border: none; border-radius: var(--radius-sm); display: flex; align-items: center; gap: 0.45rem; cursor: pointer; box-shadow: 0 4px 12px rgba(20, 184, 166, 0.25);">
+                        <i data-lucide="plus-circle" style="width: 16px; height: 16px;"></i> Assign New NCSS Task
+                    </button>
+                    <button id="btnCloseNcssTasksModal" class="modal-close-btn-deck">&times;</button>
+                </div>
+            </div>
+
+            <!-- Collapsible Assign / Create NCSS Task Form -->
+            <div id="addNcssFormContainer" class="admin-form-box ncss-form-box" style="margin-bottom: 1.1rem; padding: 1.1rem 1.25rem; border: 1px solid rgba(20, 184, 166, 0.35); background: rgba(15, 23, 42, 0.62); border-radius: var(--radius-md);">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
+                    <h4 style="margin: 0; color: #2dd4bf; display: flex; align-items: center; gap: 0.45rem; font-size: 0.92rem;">
+                        <i data-lucide="send" style="width: 16px; height: 16px;"></i> Create &amp; Assign NCSS Task
+                    </h4>
+                    <button type="button" id="btnCancelAddNcss" style="background: transparent; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.8rem;">Hide Form</button>
+                </div>
+                <form id="createNcssTaskForm" style="display: flex; flex-direction: column; gap: 0.8rem;">
+                    <div style="display: grid; grid-template-columns: 1.85fr 0.85fr 0.95fr; gap: 0.8rem; align-items: start;">
+                        <div class="form-group-deck" style="margin: 0;">
+                            <label for="newNcssDescription" class="panel-label">Task Description / Ticket Details *</label>
+                            <textarea id="newNcssDescription" rows="2" placeholder="Write NCSS task details, client/link info, or ticket reference..." required style="width: 100%; padding: 0.6rem 0.75rem; resize: vertical; font-family: inherit; font-size: 0.85rem;"></textarea>
+                        </div>
+                        <div class="form-group-deck" style="margin: 0;">
+                            <label for="newNcssCategorySelect" class="panel-label">Category *</label>
+                            <select id="newNcssCategorySelect" required style="width: 100%; padding: 0.58rem 0.75rem; background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); outline: none; font-size: 0.85rem; cursor: pointer;">
+                                <option value="Installation">Installation</option>
+                                <option value="Troubleshooting / Support">Troubleshooting / Support</option>
+                                <option value="Shifting / Migration">Shifting / Migration</option>
+                                <option value="Configuration / CR">Configuration / CR</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 0.65rem;">
+                            <div class="form-group-deck" style="margin: 0;">
+                                <label for="newNcssAssigneeSelect" class="panel-label">Assign To (Optional — auto-starts if selected)</label>
+                                <select id="newNcssAssigneeSelect" style="width: 100%; padding: 0.58rem 0.75rem; background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); outline: none; font-size: 0.85rem; cursor: pointer;">
+                                    <option value="Unassigned">Unassigned (Assign Later)</option>
+                                </select>
+                            </div>
+                            <div style="display: flex; gap: 0.55rem; justify-content: flex-end; flex-wrap: wrap;">
+                                <button type="submit" id="btnNcssAddTask" class="ncss-btn-add-task">
+                                    <i data-lucide="plus-circle" style="width: 15px; height: 15px;"></i> Add Task
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Quick Stats Summary Row -->
+            <div id="ncssStatsBar" class="impl-tracker-stats-bar" style="margin-bottom: 1rem; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.75rem; padding: 0.85rem 1.25rem; border-radius: var(--radius-md);">
+                <div class="impl-stat-item" style="text-align: center;">
+                    <span class="impl-stat-label" style="font-size: 0.72rem; display: block; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; margin-bottom: 0.2rem;">Total Tasks</span>
+                    <span id="statNcssTotal" style="font-size: 1.45rem; font-weight: 700; color: #38bdf8;">0</span>
+                </div>
+                <div class="impl-stat-item" style="text-align: center; border-left: 1px dashed var(--border-color);">
+                    <span class="impl-stat-label" style="font-size: 0.72rem; display: block; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; margin-bottom: 0.2rem;">Assigned To Me</span>
+                    <span id="statNcssMine" style="font-size: 1.45rem; font-weight: 700; color: #2dd4bf;">0</span>
+                </div>
+                <div class="impl-stat-item" style="text-align: center; border-left: 1px dashed var(--border-color);">
+                    <span class="impl-stat-label" style="font-size: 0.72rem; display: block; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; margin-bottom: 0.2rem;">In Progress</span>
+                    <span id="statNcssProgress" style="font-size: 1.45rem; font-weight: 700; color: #3b82f6;">0</span>
+                </div>
+                <div class="impl-stat-item" style="text-align: center; border-left: 1px dashed var(--border-color);">
+                    <span class="impl-stat-label" style="font-size: 0.72rem; display: block; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; margin-bottom: 0.2rem;">Pending</span>
+                    <span id="statNcssPending" style="font-size: 1.45rem; font-weight: 700; color: #f59e0b;">0</span>
+                </div>
+                <div class="impl-stat-item" style="text-align: center; border-left: 1px dashed var(--border-color);">
+                    <span class="impl-stat-label" style="font-size: 0.72rem; display: block; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; margin-bottom: 0.2rem;">Completed</span>
+                    <span id="statNcssCompleted" style="font-size: 1.45rem; font-weight: 700; color: #10b981;">0</span>
+                </div>
+            </div>
+
+            <!-- Search & Filters Bar -->
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.85rem; margin-bottom: 0.9rem; flex-wrap: wrap;">
+                <div id="ncssSearchWrapper" style="display: flex; align-items: center; gap: 0.5rem; background: rgba(15, 23, 42, 0.5); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 0.42rem 0.8rem; width: 340px;">
+                    <i data-lucide="search" style="width: 16px; height: 16px; color: var(--text-muted);"></i>
+                    <input type="text" id="ncssSearchInput" placeholder="Search by ID, Description, Assignee..." style="background: transparent; border: none; outline: none; font-size: 0.84rem; width: 100%; color: var(--text-main);">
+                </div>
+                <div style="display: flex; gap: 0.55rem; flex-wrap: wrap;">
+                    <select id="ncssScopeFilter" style="padding: 0.42rem 0.85rem; font-size: 0.83rem; border-radius: var(--radius-sm); background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); color: var(--text-main); outline: none; cursor: pointer;">
+                        <option value="ALL">All NCSS Tasks</option>
+                        <option value="MINE">My Assigned Tasks</option>
+                    </select>
+                    <select id="ncssAssigneeFilter" style="padding: 0.42rem 0.85rem; font-size: 0.83rem; border-radius: var(--radius-sm); background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); color: var(--text-main); outline: none; cursor: pointer;">
+                        <option value="ALL">All Users</option>
+                    </select>
+                    <select id="ncssCategoryFilter" style="padding: 0.42rem 0.85rem; font-size: 0.83rem; border-radius: var(--radius-sm); background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); color: var(--text-main); outline: none; cursor: pointer;">
+                        <option value="ALL">All Categories</option>
+                        <option value="Installation">Installation</option>
+                        <option value="Troubleshooting / Support">Troubleshooting / Support</option>
+                        <option value="Shifting / Migration">Shifting / Migration</option>
+                        <option value="Configuration / CR">Configuration / CR</option>
+                        <option value="Other">Other</option>
+                    </select>
+                    <select id="ncssStatusFilter" style="padding: 0.42rem 0.85rem; font-size: 0.83rem; border-radius: var(--radius-sm); background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); color: var(--text-main); outline: none; cursor: pointer;">
+                        <option value="ALL">All Statuses</option>
+                        <option value="Unassigned">Unassigned</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Pending">Pending</option>
+                        <option value="Completed">Completed</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- NCSS Tasks Table -->
+            <div class="roster-table-wrapper impl-tracker-table-wrapper" style="flex: 1; overflow-y: auto; overflow-x: auto; max-height: calc(100vh - 300px);">
+                <table class="spreadsheet-table impl-tracker-table" style="width: 100%; table-layout: fixed;">
+                    <thead>
+                        <tr>
+                            <th style="width: 9%;">Task ID</th>
+                            <th class="col-description" style="width: 24%;">Task Description</th>
+                            <th style="width: 11%;">Assigned To</th>
+                            <th style="width: 9%;">Assign Time</th>
+                            <th style="width: 9%;">Start Time</th>
+                            <th style="width: 9%;">End Time</th>
+                            <th style="width: 8%;">Duration</th>
+                            <th style="width: 8%;">Status</th>
+                            <th style="width: 13%;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="ncssTasksTableBody">
+                        <tr>
+                            <td colspan="9" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+                                Loading NCSS tasks...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- NCSS Assign / Reassign to Other User Modal -->
+    <div id="ncssReassignModal" class="modal-overlay-deck hidden" style="z-index: 2100;">
+        <div class="modal-content-deck" style="max-width: 480px; width: 92%;">
+            <div class="modal-header-deck">
+                <h3 style="display: flex; align-items: center; gap: 0.5rem; margin: 0;">
+                    <i data-lucide="user-plus" style="color: #2dd4bf;"></i> Assign / Transfer NCSS Task
+                </h3>
+                <button type="button" id="btnCloseNcssReassignModal" class="modal-close-btn-deck">&times;</button>
+            </div>
+            <div class="modal-body-deck" style="padding: 1rem 0;">
+                <input type="hidden" id="ncssReassignTaskId">
+                <div id="ncssReassignPreview" style="margin-bottom: 1rem; padding: 0.7rem 0.9rem; background: rgba(20, 184, 166, 0.08); border-left: 3px solid #2dd4bf; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 0.84rem; color: var(--text-main);"></div>
+                <div class="form-group-deck">
+                    <label for="ncssReassignUserSelect" class="panel-label">Select User (Assign To) *</label>
+                    <select id="ncssReassignUserSelect" required style="width: 100%; padding: 0.65rem 0.75rem; background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); outline: none; font-size: 0.88rem; cursor: pointer;">
+                        <option value="">-- Choose User --</option>
+                    </select>
+                </div>
+                <div class="form-group-deck" style="margin-top: 0.9rem;">
+                    <label for="ncssReassignNote" class="panel-label">Transfer / Assignment Note (Optional)</label>
+                    <input type="text" id="ncssReassignNote" placeholder="e.g. Shift handover / Escalated for checking..." style="width: 100%; padding: 0.6rem 0.75rem;">
+                </div>
+            </div>
+            <div class="modal-footer-deck" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                <button type="button" id="btnNcssAssignToMe" class="ncss-action-btn ncss-btn-start" style="padding: 0.5rem 0.9rem; font-size: 0.8rem;">
+                    <i data-lucide="user-check" style="width: 14px; height: 14px;"></i> Assign to Me &amp; Start
+                </button>
+                <div style="display: flex; gap: 0.5rem;">
+                    <button type="button" id="btnCancelNcssReassign" class="btn-modal-cancel">Cancel</button>
+                    <button type="button" id="btnConfirmNcssReassign" class="btn-modal-save" style="background: linear-gradient(135deg, #14b8a6, #0d9488);">
+                        Assign &amp; Start
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- NCSS Task Progress Update / Edit Modal -->
+    <div id="ncssUpdateModal" class="modal-overlay-deck hidden" style="z-index: 2100;">
+        <div class="modal-content-deck" style="max-width: 540px; width: 92%;">
+            <div class="modal-header-deck">
+                <h3 style="display: flex; align-items: center; gap: 0.5rem; margin: 0;">
+                    <i data-lucide="edit-3" style="color: #38bdf8;"></i> <span id="ncssUpdateModalTitle">Update NCSS Task</span>
+                </h3>
+                <button type="button" id="btnCloseNcssUpdateModal" class="modal-close-btn-deck">&times;</button>
+            </div>
+            <div class="modal-body-deck" style="padding: 1rem 0; display: flex; flex-direction: column; gap: 0.9rem;">
+                <input type="hidden" id="ncssUpdateTaskId">
+                <div class="form-group-deck" style="margin: 0;">
+                    <label for="ncssUpdateCategorySelect" class="panel-label">Category</label>
+                    <select id="ncssUpdateCategorySelect" style="width: 100%; padding: 0.58rem 0.75rem; background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); outline: none; font-size: 0.85rem; cursor: pointer;">
+                        <option value="Installation">Installation</option>
+                        <option value="Troubleshooting / Support">Troubleshooting / Support</option>
+                        <option value="Shifting / Migration">Shifting / Migration</option>
+                        <option value="Configuration / CR">Configuration / CR</option>
+                        <option value="Other">Other</option>
+                    </select>
+                </div>
+                <div class="form-group-deck" style="margin: 0;">
+                    <label for="ncssUpdateDescInput" class="panel-label">Task Description</label>
+                    <textarea id="ncssUpdateDescInput" rows="2" style="width: 100%; padding: 0.6rem 0.75rem; background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); font-family: inherit; font-size: 0.85rem; resize: vertical;"></textarea>
+                </div>
+                <div class="form-group-deck" style="margin: 0;">
+                    <label for="ncssUpdateNoteInput" class="panel-label">Progress Update / Action Note</label>
+                    <textarea id="ncssUpdateNoteInput" rows="3" placeholder="Write latest troubleshooting update, RFO, customer feedback, or remarks..." style="width: 100%; padding: 0.65rem 0.75rem; background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); font-family: inherit; font-size: 0.86rem; resize: vertical;"></textarea>
+                </div>
+                <div class="form-group-deck" style="margin: 0;">
+                    <label for="ncssUpdateStatusSelect" class="panel-label">Update Status (Optional)</label>
+                    <select id="ncssUpdateStatusSelect" style="width: 100%; padding: 0.58rem 0.75rem; background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); outline: none; font-size: 0.85rem; cursor: pointer;">
+                        <option value="">Keep Current Status</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Pending">Pending</option>
+                        <option value="Completed">Completed / Finish</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer-deck">
+                <button type="button" id="btnCancelNcssUpdate" class="btn-modal-cancel">Cancel</button>
+                <button type="button" id="btnConfirmNcssUpdate" class="btn-modal-save" style="background: linear-gradient(135deg, #0284c7, #2563eb);">
+                    Save Update
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- NCSS Move to Pending Reason Modal -->
+    <div id="ncssPendingModal" class="modal-overlay-deck hidden" style="z-index: 2100;">
+        <div class="modal-content-deck" style="max-width: 460px; width: 92%;">
+            <div class="modal-header-deck">
+                <h3 style="display: flex; align-items: center; gap: 0.5rem; margin: 0;">
+                    <i data-lucide="pause-circle" style="color: #f59e0b;"></i> Move NCSS Task to Pending
+                </h3>
+                <button type="button" id="btnCloseNcssPendingModal" class="modal-close-btn-deck">&times;</button>
+            </div>
+            <div class="modal-body-deck" style="padding: 1rem 0;">
+                <input type="hidden" id="ncssPendingTaskId">
+                <div id="ncssPendingPreview" style="margin-bottom: 1rem; padding: 0.7rem 0.9rem; background: rgba(245, 158, 11, 0.08); border-left: 3px solid #f59e0b; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 0.84rem; color: var(--text-main);"></div>
+                <div class="form-group-deck">
+                    <label for="ncssPendingReasonInput" class="panel-label">Pending Reason / Dependency *</label>
+                    <textarea id="ncssPendingReasonInput" rows="3" placeholder="Explain why this NCSS task is kept pending..." required style="width: 100%; padding: 0.65rem 0.75rem; background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: var(--text-main); font-family: inherit; font-size: 0.86rem; resize: vertical;"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer-deck">
+                <button type="button" id="btnCancelNcssPending" class="btn-modal-cancel">Cancel</button>
+                <button type="button" id="btnConfirmNcssPending" class="btn-modal-save" style="background: linear-gradient(135deg, #f59e0b, #d97706);">
+                    Set Pending
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- NCSS Task Assignment & Activity History Modal -->
+    <div id="ncssHistoryModal" class="modal-overlay-deck hidden" style="z-index: 2100;">
+        <div class="modal-content-deck" style="max-width: 600px; width: 92%;">
+            <div class="modal-header-deck">
+                <h3 style="display: flex; align-items: center; gap: 0.5rem; margin: 0;">
+                    <i data-lucide="history" style="color: #38bdf8;"></i> <span id="ncssHistoryTitle">NCSS Task History</span>
+                </h3>
+                <button type="button" id="btnCloseNcssHistoryModal" class="modal-close-btn-deck">&times;</button>
+            </div>
+            <div class="modal-body-deck" style="padding: 1rem 0;">
+                <div id="ncssHistoryMeta" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; margin-bottom: 1rem; padding: 0.8rem 1rem; background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border-color); border-radius: var(--radius-sm); font-size: 0.82rem;"></div>
+                <label class="panel-label">Assignment &amp; Status Timeline</label>
+                <pre id="ncssHistoryLogBox" style="margin: 0.35rem 0 0 0; padding: 0.9rem 1rem; background: rgba(2, 6, 23, 0.75); border: 1px solid var(--border-color); border-radius: var(--radius-sm); color: #cbd5e1; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 0.78rem; line-height: 1.55; white-space: pre-wrap; max-height: 260px; overflow-y: auto;"></pre>
+            </div>
+            <div class="modal-footer-deck">
+                <button type="button" id="btnCloseNcssHistoryFooter" class="btn-modal-cancel">Close</button>
+            </div>
+        </div>
+    </div>
+
 
     <!-- Project Work & Progress Tracker Modal -->
     <div id="projectWorkModal" class="modal-overlay-deck hidden">
@@ -1593,6 +1906,6 @@
     <!-- Toast Notifications Container -->
     <div id="toastContainer" class="toast-container-deck"></div>
 
-    <script src="script.js?v=1.4.5"></script>
+    <script src="script.js?v=1.5.2"></script>
 </body>
 </html>

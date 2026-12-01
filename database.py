@@ -13,7 +13,19 @@ from openpyxl.utils import get_column_letter
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_FILE = os.path.join(BASE_DIR, "tasks.db")
+NCSS_DB_FILE = os.path.join(BASE_DIR, "ncss_tasks.db")
+PROJECTS_DB_FILE = os.path.join(BASE_DIR, "projects.db")
+ROSTER_DB_FILE = os.path.join(BASE_DIR, "duty_roster.db")
+BREAKS_DB_FILE = os.path.join(BASE_DIR, "engineer_breaks.db")
 EXCEL_FILE = os.path.join(BASE_DIR, "tasks.xlsx")
+
+NCSS_CATEGORIES = [
+    "Installation",
+    "Troubleshooting / Support",
+    "Shifting / Migration",
+    "Configuration / CR",
+    "Other",
+]
 
 MASTER_ADMIN_USER = "admin"
 MASTER_ADMIN_PASS = "admin123"
@@ -26,13 +38,28 @@ def get_local_now():
     tz_bd = datetime.timezone(datetime.timedelta(hours=6))
     return datetime.datetime.now(tz_bd)
 
-def get_db():
-    conn = sqlite3.connect(DB_FILE, timeout=30.0)
+def _open_sqlite(db_path):
+    conn = sqlite3.connect(db_path, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.execute("PRAGMA synchronous = NORMAL;")
     conn.execute("PRAGMA busy_timeout = 30000;")
     return conn
+
+def get_db():
+    return _open_sqlite(DB_FILE)
+
+def get_ncss_db():
+    return _open_sqlite(NCSS_DB_FILE)
+
+def get_projects_db():
+    return _open_sqlite(PROJECTS_DB_FILE)
+
+def get_roster_db():
+    return _open_sqlite(ROSTER_DB_FILE)
+
+def get_breaks_db():
+    return _open_sqlite(BREAKS_DB_FILE)
 
 def compute_forwarded_by(desc):
     import re
@@ -156,6 +183,147 @@ def init_db():
         );
         """)
     conn.close()
+
+    # Initialize dedicated individual module databases
+    r_conn = get_roster_db()
+    with r_conn:
+        r_conn.executescript("""
+        CREATE TABLE IF NOT EXISTS shifts (
+            code TEXT PRIMARY KEY,
+            name TEXT,
+            start_time TEXT,
+            end_time TEXT
+        );
+        CREATE TABLE IF NOT EXISTS roster (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner TEXT,
+            date TEXT,
+            code TEXT,
+            start_time TEXT,
+            end_time TEXT,
+            shift_name TEXT,
+            UNIQUE(owner, date)
+        );
+        CREATE INDEX IF NOT EXISTS idx_roster_date ON roster(date);
+        CREATE INDEX IF NOT EXISTS idx_roster_owner ON roster(owner);
+        """)
+    r_conn.close()
+
+    p_conn = get_projects_db()
+    with p_conn:
+        _ensure_projects_table(p_conn)
+    p_conn.close()
+
+    b_conn = get_breaks_db()
+    with b_conn:
+        _ensure_breaks_table(b_conn)
+    b_conn.close()
+
+    n_conn = get_ncss_db()
+    with n_conn:
+        _ensure_ncss_tasks_table(n_conn)
+    n_conn.close()
+
+    _migrate_legacy_tables_to_separate_dbs()
+
+def _migrate_legacy_tables_to_separate_dbs():
+    """One-time safe data migration: copies existing rows from legacy tables in tasks.db
+    into their dedicated individual database files (duty_roster.db, projects.db,
+    engineer_breaks.db, ncss_tasks.db) if the new database is empty. Never deletes legacy data.
+    """
+    if not os.path.exists(DB_FILE):
+        return
+    src = get_db()
+    try:
+        cur = src.cursor()
+        existing_tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+
+        # 1. Shifts & Roster -> duty_roster.db
+        r_conn = get_roster_db()
+        try:
+            with r_conn:
+                if "shifts" in existing_tables and r_conn.execute("SELECT COUNT(*) FROM shifts").fetchone()[0] == 0:
+                    rows = cur.execute("SELECT code, name, start_time, end_time FROM shifts").fetchall()
+                    for row in rows:
+                        r_conn.execute("INSERT OR IGNORE INTO shifts VALUES (?, ?, ?, ?)", tuple(row))
+                if "roster" in existing_tables and r_conn.execute("SELECT COUNT(*) FROM roster").fetchone()[0] == 0:
+                    rows = cur.execute("SELECT owner, date, code, start_time, end_time, shift_name FROM roster").fetchall()
+                    for row in rows:
+                        r_conn.execute(
+                            "INSERT OR IGNORE INTO roster (owner, date, code, start_time, end_time, shift_name) VALUES (?, ?, ?, ?, ?, ?)",
+                            tuple(row)
+                        )
+        finally:
+            r_conn.close()
+
+        # 2. Projects -> projects.db
+        if "projects" in existing_tables:
+            p_conn = get_projects_db()
+            try:
+                with p_conn:
+                    _ensure_projects_table(p_conn)
+                    if p_conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 0:
+                        rows = cur.execute("SELECT * FROM projects").fetchall()
+                        for row in rows:
+                            d = dict(row)
+                            p_conn.execute("""
+                            INSERT OR IGNORE INTO projects
+                            (id, name, description, assigned_to, created_by, created_at, target_date, finished_at, status, progress, last_updated, updates_json)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """, (
+                                d.get("id"), d.get("name", ""), d.get("description", ""),
+                                d.get("assigned_to", ""), d.get("created_by", ""), d.get("created_at", ""),
+                                d.get("target_date", ""), d.get("finished_at", ""), d.get("status", "In Progress"),
+                                d.get("progress", 0), d.get("last_updated", ""), d.get("updates_json", "[]")
+                            ))
+            finally:
+                p_conn.close()
+
+        # 3. Engineer Breaks -> engineer_breaks.db
+        if "engineer_breaks" in existing_tables:
+            b_conn = get_breaks_db()
+            try:
+                with b_conn:
+                    _ensure_breaks_table(b_conn)
+                    if b_conn.execute("SELECT COUNT(*) FROM engineer_breaks").fetchone()[0] == 0:
+                        rows = cur.execute("SELECT username, engineer_name, category, start_time, end_time, duration_seconds, date_str, status, source, note FROM engineer_breaks").fetchall()
+                        for row in rows:
+                            b_conn.execute("""
+                            INSERT INTO engineer_breaks
+                            (username, engineer_name, category, start_time, end_time, duration_seconds, date_str, status, source, note)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """, tuple(row))
+            finally:
+                b_conn.close()
+
+        # 4. NCSS Tasks -> ncss_tasks.db
+        if "ncss_tasks" in existing_tables:
+            n_conn = get_ncss_db()
+            try:
+                with n_conn:
+                    _ensure_ncss_tasks_table(n_conn)
+                    if n_conn.execute("SELECT COUNT(*) FROM ncss_tasks").fetchone()[0] == 0:
+                        rows = cur.execute("SELECT * FROM ncss_tasks").fetchall()
+                        for row in rows:
+                            d = dict(row)
+                            n_conn.execute("""
+                            INSERT OR IGNORE INTO ncss_tasks
+                            (id, category, description, assigned_to, assigned_by, assigned_time, start_time, end_time, duration, status, pending_reason, latest_update, assignment_history, created_at, last_updated, main_task_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """, (
+                                d.get("id"), d.get("category") or "Other", d.get("description", ""),
+                                d.get("assigned_to", "Unassigned"), d.get("assigned_by", ""), d.get("assigned_time", ""),
+                                d.get("start_time", ""), d.get("end_time", ""), d.get("duration", ""),
+                                d.get("status", "Unassigned"), d.get("pending_reason", ""), d.get("latest_update", ""),
+                                d.get("assignment_history", ""), d.get("created_at", ""), d.get("last_updated", ""),
+                                d.get("main_task_id", "")
+                            ))
+            finally:
+                n_conn.close()
+    except Exception as e:
+        print(f"[WARN] Separate DB migration check note: {e}")
+    finally:
+        src.close()
 
 def migrate_excel_to_sqlite():
     """Reads tasks.xlsx if present and migrates all sheets into tasks.db."""
@@ -457,6 +625,44 @@ def db_update_task(task):
             task["id"]
         ))
     conn.close()
+    # Reverse 2-way sync into dedicated ncss_tasks.db (no nested locks)
+    try:
+        ncss_conn = get_ncss_db()
+        try:
+            with ncss_conn:
+                _ensure_ncss_tasks_table(ncss_conn)
+                cur = ncss_conn.cursor()
+                cur.execute("SELECT id FROM ncss_tasks WHERE main_task_id = ?", (task["id"],))
+                linked_ncss = cur.fetchone()
+                if linked_ncss:
+                    new_owner = (task.get("owner") or "Unassigned").strip() or "Unassigned"
+                    new_st = task.get("status", "Pending")
+                    ncss_conn.execute("""
+                    UPDATE ncss_tasks SET
+                        assigned_to = ?,
+                        start_time = ?,
+                        end_time = ?,
+                        duration = ?,
+                        status = ?,
+                        pending_reason = ?,
+                        assignment_history = ?,
+                        last_updated = ?
+                    WHERE id = ?
+                    """, (
+                        new_owner,
+                        task.get("start_time", ""),
+                        task.get("end_time", ""),
+                        task.get("duration", ""),
+                        new_st,
+                        task.get("pending_reason", ""),
+                        task.get("assignment_history", ""),
+                        task.get("last_updated", ""),
+                        linked_ncss["id"]
+                    ))
+        finally:
+            ncss_conn.close()
+    except Exception as e:
+        print(f"[WARN] Reverse NCSS sync skipped: {e}")
     schedule_excel_sync()
     return task
 
@@ -465,6 +671,16 @@ def db_delete_task(task_id):
     with conn:
         conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
     conn.close()
+    try:
+        ncss_conn = get_ncss_db()
+        try:
+            with ncss_conn:
+                _ensure_ncss_tasks_table(ncss_conn)
+                ncss_conn.execute("UPDATE ncss_tasks SET main_task_id = '' WHERE main_task_id = ?", (task_id,))
+        finally:
+            ncss_conn.close()
+    except Exception:
+        pass
     schedule_excel_sync()
 
 def db_clear_all_tasks():
@@ -716,7 +932,7 @@ def db_add_owner(name):
     return added
 
 def db_get_shifts():
-    conn = get_db()
+    conn = get_roster_db()
     cur = conn.cursor()
     cur.execute("SELECT * FROM shifts")
     rows = cur.fetchall()
@@ -734,7 +950,7 @@ def db_get_shifts():
     return shifts
 
 def db_save_shifts(shifts_dict):
-    conn = get_db()
+    conn = get_roster_db()
     with conn:
         conn.execute("DELETE FROM shifts")
         for code, details in shifts_dict.items():
@@ -748,7 +964,7 @@ def db_save_shifts(shifts_dict):
     schedule_excel_sync()
 
 def db_get_roster():
-    conn = get_db()
+    conn = get_roster_db()
     cur = conn.cursor()
     cur.execute("SELECT owner, date, code, start_time, end_time, shift_name FROM roster")
     roster = [dict(r) for r in cur.fetchall()]
@@ -758,7 +974,7 @@ def db_get_roster():
 def db_batch_update_roster(updates_list, shift_hours=None):
     if shift_hours is None:
         shift_hours = db_get_shifts()
-    conn = get_db()
+    conn = get_roster_db()
     with conn:
         for item in updates_list:
             owner = item.get("owner", "").strip()
@@ -1030,6 +1246,47 @@ def write_full_excel_from_db(target_path):
     ws_projects.column_dimensions['K'].width = 18
     ws_projects.column_dimensions['L'].width = 50
 
+    # 8. Sheet: NCSS_Tasks
+    ws_ncss = wb.create_sheet(title="NCSS_Tasks")
+    headers_ncss = ["Task ID", "Category", "Description", "Assigned To", "Assigned By", "Assign Time", "Start Time", "End Time", "Duration", "Status", "Pending Reason", "Latest Update", "Assignment History", "Last Updated"]
+    ws_ncss.append(headers_ncss)
+    for col_idx in range(1, len(headers_ncss) + 1):
+        cell = ws_ncss.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = center_align
+    for nt in db_get_all_ncss_tasks():
+        ws_ncss.append([
+            nt.get("id", ""),
+            nt.get("category", "Other"),
+            nt.get("description", ""),
+            nt.get("assigned_to", ""),
+            nt.get("assigned_by", ""),
+            nt.get("assigned_time", ""),
+            nt.get("start_time", ""),
+            nt.get("end_time", ""),
+            nt.get("duration", ""),
+            nt.get("status", "Unassigned"),
+            nt.get("pending_reason", ""),
+            nt.get("latest_update", ""),
+            nt.get("assignment_history", ""),
+            nt.get("last_updated", "")
+        ])
+    ws_ncss.column_dimensions['A'].width = 14
+    ws_ncss.column_dimensions['B'].width = 24
+    ws_ncss.column_dimensions['C'].width = 40
+    ws_ncss.column_dimensions['D'].width = 20
+    ws_ncss.column_dimensions['E'].width = 20
+    ws_ncss.column_dimensions['F'].width = 20
+    ws_ncss.column_dimensions['G'].width = 20
+    ws_ncss.column_dimensions['H'].width = 20
+    ws_ncss.column_dimensions['I'].width = 14
+    ws_ncss.column_dimensions['J'].width = 15
+    ws_ncss.column_dimensions['K'].width = 28
+    ws_ncss.column_dimensions['L'].width = 36
+    ws_ncss.column_dimensions['M'].width = 48
+    ws_ncss.column_dimensions['N'].width = 20
+
     # Safe atomic replace for Excel file
     temp_target = target_path + ".tmp"
     wb.save(temp_target)
@@ -1110,7 +1367,7 @@ def reload_roster_from_excel_file(excel_path):
         wb.close()
         return 0
     ws = wb["Roster"]
-    conn = get_db()
+    conn = get_roster_db()
     count = 0
     with conn:
         conn.execute("DELETE FROM roster")
@@ -1150,8 +1407,8 @@ def reload_roster_from_excel_file(excel_path):
     return count
 
 def db_replace_roster(roster_entries):
-    """Directly replaces the roster table in SQLite and schedules background Excel sync."""
-    conn = get_db()
+    """Directly replaces the roster table in dedicated duty_roster.db and schedules background Excel sync."""
+    conn = get_roster_db()
     count = 0
     try:
         with conn:
@@ -1202,7 +1459,7 @@ def _ensure_projects_table(conn):
 
 def db_get_all_projects():
     import json
-    conn = get_db()
+    conn = get_projects_db()
     try:
         _ensure_projects_table(conn)
         cur = conn.cursor()
@@ -1234,7 +1491,7 @@ def db_create_project(name, description, assigned_to, created_by, target_date=""
     clean_target = (target_date or "").strip()
     now_str = get_local_now().strftime("%Y-%m-%d %H:%M")
 
-    conn = get_db()
+    conn = get_projects_db()
     try:
         with conn:
             _ensure_projects_table(conn)
@@ -1292,7 +1549,7 @@ def db_add_project_update(project_id, note, progress=None, status=None, updated_
         return None
     now_str = get_local_now().strftime("%Y-%m-%d %H:%M")
 
-    conn = get_db()
+    conn = get_projects_db()
     try:
         with conn:
             _ensure_projects_table(conn)
@@ -1364,7 +1621,7 @@ def db_finish_project(project_id, updated_by="User", note=None):
     if not clean_note:
         clean_note = f"Project marked as Finished / Completed at {now_str}."
 
-    conn = get_db()
+    conn = get_projects_db()
     try:
         with conn:
             _ensure_projects_table(conn)
@@ -1409,7 +1666,7 @@ def db_finish_project(project_id, updated_by="User", note=None):
 def db_update_project(project_id, name=None, description=None, assigned_to=None, target_date=None, status=None, progress=None, updated_by="Admin"):
     import json
     now_str = get_local_now().strftime("%Y-%m-%d %H:%M")
-    conn = get_db()
+    conn = get_projects_db()
     try:
         with conn:
             _ensure_projects_table(conn)
@@ -1475,7 +1732,7 @@ def db_update_project(project_id, name=None, description=None, assigned_to=None,
     return proj
 
 def db_delete_project(project_id):
-    conn = get_db()
+    conn = get_projects_db()
     deleted = False
     try:
         with conn:
@@ -1630,7 +1887,7 @@ def db_start_break(username, engineer_name, category, note="", source="app"):
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
     date_str = now_dt.strftime("%Y-%m-%d")
 
-    conn = get_db()
+    conn = get_breaks_db()
     try:
         with conn:
             _ensure_breaks_table(conn)
@@ -1655,7 +1912,7 @@ def db_start_break(username, engineer_name, category, note="", source="app"):
 def db_end_break(username):
     u_lower = str(username or "").strip().lower()
     now_dt = get_local_now()
-    conn = get_db()
+    conn = get_breaks_db()
     try:
         with conn:
             _ensure_breaks_table(conn)
@@ -1667,7 +1924,7 @@ def db_end_break(username):
 
 def db_get_active_breaks():
     now_dt = get_local_now()
-    conn = get_db()
+    conn = get_breaks_db()
     result = {}
     try:
         _ensure_breaks_table(conn)
@@ -1693,7 +1950,7 @@ def db_get_user_active_break(username):
 def db_get_breaks_summary(date_str=None):
     now_dt = get_local_now()
     target_date = (date_str or "").strip() or now_dt.strftime("%Y-%m-%d")
-    conn = get_db()
+    conn = get_breaks_db()
     try:
         _ensure_breaks_table(conn)
         cur = conn.cursor()
@@ -1800,6 +2057,551 @@ def db_get_breaks_summary(date_str=None):
         "by_engineer": by_engineer,
         "recent_breaks": rows,
     }
+
+
+# ==============================================================================
+# NCSS TASK MANAGEMENT MODULE (Dedicated SQLite Database: ncss_tasks.db)
+# ==============================================================================
+
+def _normalize_ncss_category(cat):
+    val = (cat or "").strip()
+    for allowed in NCSS_CATEGORIES:
+        if val.lower() == allowed.lower():
+            return allowed
+    return "Other"
+
+def _ensure_ncss_tasks_table(conn):
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS ncss_tasks (
+        id TEXT PRIMARY KEY,
+        category TEXT DEFAULT 'Other',
+        description TEXT NOT NULL,
+        assigned_to TEXT DEFAULT 'Unassigned',
+        assigned_by TEXT DEFAULT '',
+        assigned_time TEXT DEFAULT '',
+        start_time TEXT DEFAULT '',
+        end_time TEXT DEFAULT '',
+        duration TEXT DEFAULT '',
+        status TEXT DEFAULT 'Unassigned',
+        pending_reason TEXT DEFAULT '',
+        latest_update TEXT DEFAULT '',
+        assignment_history TEXT DEFAULT '',
+        created_at TEXT DEFAULT '',
+        last_updated TEXT DEFAULT '',
+        main_task_id TEXT DEFAULT ''
+    )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ncss_tasks_status ON ncss_tasks(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ncss_tasks_assigned_to ON ncss_tasks(assigned_to)")
+    for col_sql in (
+        "ALTER TABLE ncss_tasks ADD COLUMN category TEXT DEFAULT 'Other'",
+        "ALTER TABLE ncss_tasks ADD COLUMN latest_update TEXT DEFAULT ''",
+        "ALTER TABLE ncss_tasks ADD COLUMN main_task_id TEXT DEFAULT ''",
+    ):
+        try:
+            conn.execute(col_sql)
+        except Exception:
+            pass
+
+def _format_main_ncss_desc(desc, category=""):
+    clean = (desc or "").strip()
+    cat = (category or "").strip()
+    prefix = f"[NCSS - {cat}]" if cat and cat != "Other" else "[NCSS]"
+    if not clean:
+        return prefix
+    if clean.lower().startswith("[ncss"):
+        return clean
+    return f"{prefix} {clean}"
+
+def _sync_ncss_to_main_task(ncss_task):
+    """Synchronizes an NCSS task from dedicated ncss_tasks.db into main tasks.db
+    without holding nested write locks across databases.
+    """
+    assigned = (ncss_task.get("assigned_to") or "Unassigned").strip() or "Unassigned"
+    status = (ncss_task.get("status") or "Unassigned").strip()
+    main_id = (ncss_task.get("main_task_id") or "").strip()
+
+    if assigned.lower() == "unassigned" or status == "Unassigned":
+        if main_id:
+            t_conn = get_db()
+            try:
+                with t_conn:
+                    t_conn.execute("DELETE FROM tasks WHERE id = ?", (main_id,))
+            finally:
+                t_conn.close()
+            n_conn = get_ncss_db()
+            try:
+                with n_conn:
+                    n_conn.execute("UPDATE ncss_tasks SET main_task_id = '' WHERE id = ?", (ncss_task["id"],))
+            finally:
+                n_conn.close()
+            ncss_task["main_task_id"] = ""
+        return ""
+
+    main_desc = _format_main_ncss_desc(ncss_task.get("description", ""), ncss_task.get("category", ""))
+    fwd = compute_forwarded_by(main_desc) or "NCSS"
+    start_short = (ncss_task.get("start_time") or "")[:16]
+    end_short = (ncss_task.get("end_time") or "")[:16]
+    assign_short = (ncss_task.get("assigned_time") or "")[:16]
+    lu_short = (ncss_task.get("last_updated") or "")[:16]
+    dur = ncss_task.get("duration") or ""
+    p_reason = ncss_task.get("pending_reason") or ""
+    hist = ncss_task.get("assignment_history") or ""
+
+    new_main_id = main_id
+    t_conn = get_db()
+    try:
+        with t_conn:
+            cur = t_conn.cursor()
+            exists = False
+            if main_id:
+                cur.execute("SELECT id FROM tasks WHERE id = ?", (main_id,))
+                exists = cur.fetchone() is not None
+
+            if exists:
+                t_conn.execute("""
+                UPDATE tasks SET
+                    description = ?,
+                    owner = ?,
+                    start_time = ?,
+                    end_time = ?,
+                    duration = ?,
+                    status = ?,
+                    last_updated = ?,
+                    pending_reason = ?,
+                    assigned_time = ?,
+                    assignment_history = ?,
+                    forwarded_by = ?
+                WHERE id = ?
+                """, (
+                    main_desc, assigned, start_short, end_short, dur, status,
+                    lu_short, p_reason, assign_short, hist, fwd, main_id
+                ))
+            else:
+                cur.execute("SELECT id FROM tasks")
+                ids = []
+                for r in cur.fetchall():
+                    try:
+                        ids.append(int(str(r[0]).split("-")[1]))
+                    except (IndexError, ValueError):
+                        pass
+                next_num = (max(ids) + 1) if ids else 1001
+                new_main_id = f"TSK-{next_num}"
+                t_conn.execute("""
+                INSERT INTO tasks (
+                    id, description, owner, start_time, end_time, duration, status, last_updated,
+                    pending_reason, escalation_history, config_status, mis_status, assigned_time,
+                    assignment_history, forwarded_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    new_main_id, main_desc, assigned, start_short, end_short, dur, status, lu_short,
+                    p_reason, "", "", "Not Closed", assign_short, hist, fwd
+                ))
+    finally:
+        t_conn.close()
+
+    if new_main_id and new_main_id != main_id:
+        n_conn = get_ncss_db()
+        try:
+            with n_conn:
+                n_conn.execute("UPDATE ncss_tasks SET main_task_id = ? WHERE id = ?", (new_main_id, ncss_task["id"]))
+        finally:
+            n_conn.close()
+        ncss_task["main_task_id"] = new_main_id
+    return new_main_id
+
+def _calc_ncss_duration(start_str, end_str):
+    if not start_str or not end_str:
+        return ""
+    formats = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"]
+    start_dt = None
+    end_dt = None
+    for fmt in formats:
+        if not start_dt:
+            try:
+                start_dt = datetime.datetime.strptime(start_str.strip(), fmt)
+            except ValueError:
+                pass
+        if not end_dt:
+            try:
+                end_dt = datetime.datetime.strptime(end_str.strip(), fmt)
+            except ValueError:
+                pass
+    if not start_dt or not end_dt:
+        return ""
+    diff = end_dt - start_dt
+    total_seconds = int(diff.total_seconds())
+    if total_seconds < 0:
+        return "0m"
+    days = total_seconds // 86400
+    hours = (total_seconds % 86400) // 3600
+    minutes = (total_seconds % 3600) // 60
+    seconds = total_seconds % 60
+    parts = []
+    if days > 0:
+        parts.append(f"{days}d")
+    if hours > 0:
+        parts.append(f"{hours}h")
+    if minutes > 0:
+        parts.append(f"{minutes}m")
+    if not parts:
+        parts.append(f"{seconds}s")
+    return " ".join(parts)
+
+def db_get_all_ncss_tasks():
+    conn = get_ncss_db()
+    try:
+        _ensure_ncss_tasks_table(conn)
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM ncss_tasks ORDER BY created_at DESC, id DESC")
+        rows = []
+        for r in cur.fetchall():
+            d = dict(r)
+            d["category"] = d.get("category") or "Other"
+            rows.append(d)
+        return rows
+    finally:
+        conn.close()
+
+def db_get_ncss_summary():
+    """Returns live NCSS KPI counts (unassigned, pending, in_progress, today_total, total)."""
+    today_str = get_local_now().strftime("%Y-%m-%d")
+    tasks = db_get_all_ncss_tasks()
+    unassigned = 0
+    pending = 0
+    in_progress = 0
+    completed = 0
+    today_total = 0
+    for t in tasks:
+        st = (t.get("status") or "").strip()
+        assigned = (t.get("assigned_to") or "Unassigned").strip().lower()
+        is_unassigned = (st == "Unassigned") or (assigned == "unassigned" and not t.get("start_time") and st != "Completed")
+        if is_unassigned:
+            unassigned += 1
+        elif st == "Pending":
+            pending += 1
+        elif st == "In Progress":
+            in_progress += 1
+        elif st == "Completed":
+            completed += 1
+        created = (t.get("created_at") or "").strip()
+        if created.startswith(today_str):
+            today_total += 1
+    return {
+        "unassigned": unassigned,
+        "pending": pending,
+        "in_progress": in_progress,
+        "completed": completed,
+        "today_total": today_total,
+        "total": len(tasks),
+    }
+
+def db_get_ncss_task_by_id(task_id):
+    conn = get_ncss_db()
+    try:
+        _ensure_ncss_tasks_table(conn)
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM ncss_tasks WHERE id = ?", (task_id,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["category"] = d.get("category") or "Other"
+        return d
+    finally:
+        conn.close()
+
+def db_create_ncss_task(description, category="Other", assigned_to="Unassigned", assigned_by="", status=None, pending_reason=""):
+    clean_desc = (description or "").strip()
+    if not clean_desc:
+        return None
+    clean_cat = _normalize_ncss_category(category)
+    clean_assigned = (assigned_to or "Unassigned").strip() or "Unassigned"
+    clean_by = (assigned_by or "").strip()
+    clean_reason = (pending_reason or "").strip()
+
+    if clean_assigned.lower() == "unassigned":
+        clean_assigned = "Unassigned"
+        clean_status = "Unassigned"
+    else:
+        clean_status = (status or "In Progress").strip()
+        if clean_status not in ("In Progress", "Pending", "Completed"):
+            clean_status = "In Progress"
+
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    assigned_time = now_str if clean_assigned != "Unassigned" else ""
+    start_time = now_str if clean_status in ("In Progress", "Completed") else ""
+    end_time = now_str if clean_status == "Completed" else ""
+    duration = _calc_ncss_duration(start_time, end_time) if (start_time and end_time) else ""
+
+    by_suffix = f" by {clean_by}" if clean_by else ""
+    history_lines = []
+    if clean_assigned != "Unassigned":
+        history_lines.append(f"[{now_str}] [{clean_cat}] Task added, assigned to {clean_assigned} & auto-started (In Progress){by_suffix}")
+    else:
+        history_lines.append(f"[{now_str}] [{clean_cat}] Task added (Unassigned — waiting for assignment){by_suffix}")
+
+    if clean_status == "Pending" and clean_reason:
+        history_lines.append(f"[{now_str}] Pending reason: {clean_reason}")
+    elif clean_status == "Completed":
+        history_lines.append(f"[{now_str}] Task completed{by_suffix}")
+
+    assignment_history = "\n".join(history_lines)
+
+    conn = get_ncss_db()
+    try:
+        with conn:
+            _ensure_ncss_tasks_table(conn)
+            cur = conn.cursor()
+            cur.execute("SELECT id FROM ncss_tasks")
+            ids = []
+            for r in cur.fetchall():
+                try:
+                    ids.append(int(str(r[0]).split("-")[1]))
+                except (IndexError, ValueError):
+                    pass
+            next_num = (max(ids) + 1) if ids else 1001
+            task_id = f"NCSS-{next_num}"
+
+            conn.execute("""
+            INSERT INTO ncss_tasks (
+                id, category, description, assigned_to, assigned_by, assigned_time,
+                start_time, end_time, duration, status, pending_reason,
+                latest_update, assignment_history, created_at, last_updated, main_task_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                task_id, clean_cat, clean_desc, clean_assigned, clean_by, assigned_time,
+                start_time, end_time, duration, clean_status, clean_reason,
+                "", assignment_history, now_str, now_str, ""
+            ))
+            created_task = {
+                "id": task_id,
+                "category": clean_cat,
+                "description": clean_desc,
+                "assigned_to": clean_assigned,
+                "assigned_by": clean_by,
+                "assigned_time": assigned_time,
+                "start_time": start_time,
+                "end_time": end_time,
+                "duration": duration,
+                "status": clean_status,
+                "pending_reason": clean_reason,
+                "latest_update": "",
+                "assignment_history": assignment_history,
+                "created_at": now_str,
+                "last_updated": now_str,
+                "main_task_id": ""
+            }
+    finally:
+        conn.close()
+
+    _sync_ncss_to_main_task(created_task)
+    schedule_excel_sync()
+    return created_task
+
+def db_update_ncss_task(task_id, updates):
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_ncss_db()
+    updated_task = None
+    try:
+        with conn:
+            _ensure_ncss_tasks_table(conn)
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM ncss_tasks WHERE id = ?", (task_id,))
+            row = cur.fetchone()
+            if not row:
+                return None
+
+            task = dict(row)
+            task["category"] = task.get("category") or "Other"
+            task["latest_update"] = task.get("latest_update") or ""
+            task["main_task_id"] = task.get("main_task_id") or ""
+            old_cat = task["category"]
+            old_assigned = task.get("assigned_to", "Unassigned") or "Unassigned"
+            old_status = task.get("status", "Unassigned") or "Unassigned"
+            old_reason = task.get("pending_reason", "")
+            old_desc = task.get("description", "")
+            actor = (updates.get("updated_by") or updates.get("assigned_by") or "").strip()
+            by_suffix = f" by {actor}" if actor else ""
+            transfer_note = (updates.get("transfer_note") or "").strip()
+            update_note = (updates.get("update_note") or "").strip()
+
+            history_logs = []
+
+            if "category" in updates and updates["category"] is not None:
+                new_cat = _normalize_ncss_category(updates["category"])
+                if new_cat != old_cat:
+                    task["category"] = new_cat
+                    history_logs.append(f"[{now_str}] Category changed from {old_cat} to {new_cat}{by_suffix}")
+
+            if "description" in updates and updates["description"] is not None:
+                desc_val = str(updates["description"]).strip()
+                if desc_val and desc_val != old_desc:
+                    task["description"] = desc_val
+                    history_logs.append(f"[{now_str}] Task description updated{by_suffix}")
+
+            auto_started_on_assign = False
+            unassigned_now = False
+            if "assigned_to" in updates and updates["assigned_to"] is not None:
+                new_assigned = str(updates["assigned_to"]).strip() or "Unassigned"
+                if new_assigned.lower() == "unassigned":
+                    new_assigned = "Unassigned"
+                if new_assigned != old_assigned:
+                    task["assigned_to"] = new_assigned
+                    if actor:
+                        task["assigned_by"] = actor
+                    note_part = f" — Note: {transfer_note}" if transfer_note else ""
+                    if new_assigned != "Unassigned":
+                        task["assigned_time"] = now_str
+                        was_unassigned = (old_assigned.lower() == "unassigned" or old_status == "Unassigned")
+                        if was_unassigned:
+                            if not task.get("start_time"):
+                                task["start_time"] = now_str
+                            if "status" not in updates or not updates.get("status"):
+                                task["status"] = "In Progress"
+                                task["end_time"] = ""
+                                task["duration"] = ""
+                                task["pending_reason"] = ""
+                                auto_started_on_assign = True
+                            history_logs.append(f"[{now_str}] Assigned to {new_assigned} & auto-started (In Progress){by_suffix}{note_part}")
+                        else:
+                            history_logs.append(f"[{now_str}] Reassigned from {old_assigned} to {new_assigned}{by_suffix}{note_part}")
+                    else:
+                        task["assigned_time"] = ""
+                        task["start_time"] = ""
+                        task["end_time"] = ""
+                        task["duration"] = ""
+                        task["pending_reason"] = ""
+                        task["status"] = "Unassigned"
+                        unassigned_now = True
+                        history_logs.append(f"[{now_str}] Unassigned (was {old_assigned}){by_suffix}{note_part}")
+
+            if "pending_reason" in updates and updates["pending_reason"] is not None and not unassigned_now:
+                task["pending_reason"] = str(updates["pending_reason"]).strip()
+
+            requested_status = updates.get("status")
+            if unassigned_now:
+                new_status = "Unassigned"
+            elif requested_status and requested_status in ("Unassigned", "Pending", "In Progress", "Completed"):
+                new_status = requested_status
+            else:
+                new_status = task["status"] if auto_started_on_assign else old_status
+
+            if not auto_started_on_assign and not unassigned_now and new_status != old_status:
+                task["status"] = new_status
+                if new_status == "Unassigned":
+                    task["assigned_to"] = "Unassigned"
+                    task["assigned_time"] = ""
+                    task["start_time"] = ""
+                    task["end_time"] = ""
+                    task["duration"] = ""
+                    task["pending_reason"] = ""
+                    history_logs.append(f"[{now_str}] Reset to Unassigned{by_suffix}")
+                elif new_status == "In Progress":
+                    if not task.get("start_time"):
+                        task["start_time"] = now_str
+                    task["end_time"] = ""
+                    task["duration"] = ""
+                    task["pending_reason"] = ""
+                    if old_status == "Pending":
+                        history_logs.append(f"[{now_str}] Resumed (In Progress){by_suffix}")
+                    elif old_status == "Unassigned":
+                        history_logs.append(f"[{now_str}] Started (In Progress){by_suffix}")
+                    else:
+                        history_logs.append(f"[{now_str}] Reopened (In Progress){by_suffix}")
+                elif new_status == "Pending":
+                    task["end_time"] = ""
+                    task["duration"] = ""
+                    reason_str = f" (Reason: {task['pending_reason']})" if task.get("pending_reason") else ""
+                    history_logs.append(f"[{now_str}] Moved to Pending{reason_str}{by_suffix}")
+                elif new_status == "Completed":
+                    if not task.get("start_time"):
+                        task["start_time"] = now_str
+                    task["end_time"] = now_str
+                    task["duration"] = _calc_ncss_duration(task["start_time"], task["end_time"])
+                    task["pending_reason"] = ""
+                    history_logs.append(f"[{now_str}] Completed / Finished (Duration: {task['duration']}){by_suffix}")
+            elif not auto_started_on_assign and new_status == "Pending" and task.get("pending_reason", "") != old_reason:
+                history_logs.append(f"[{now_str}] Pending reason updated: {task.get('pending_reason', '')}{by_suffix}")
+
+            if update_note:
+                author_tag = actor if actor else "User"
+                task["latest_update"] = f"[{now_str}] ({author_tag}) {update_note}"
+                history_logs.append(f"[{now_str}] Update{by_suffix}: {update_note}")
+
+            if history_logs:
+                existing = (task.get("assignment_history") or "").strip()
+                added = "\n".join(history_logs)
+                task["assignment_history"] = f"{existing}\n{added}" if existing else added
+
+            task["last_updated"] = now_str
+
+            conn.execute("""
+            UPDATE ncss_tasks SET
+                category = ?,
+                description = ?,
+                assigned_to = ?,
+                assigned_by = ?,
+                assigned_time = ?,
+                start_time = ?,
+                end_time = ?,
+                duration = ?,
+                status = ?,
+                pending_reason = ?,
+                latest_update = ?,
+                assignment_history = ?,
+                last_updated = ?
+            WHERE id = ?
+            """, (
+                task["category"],
+                task["description"],
+                task["assigned_to"],
+                task["assigned_by"],
+                task["assigned_time"],
+                task["start_time"],
+                task["end_time"],
+                task["duration"],
+                task["status"],
+                task["pending_reason"],
+                task["latest_update"],
+                task["assignment_history"],
+                task["last_updated"],
+                task_id
+            ))
+            updated_task = task
+    finally:
+        conn.close()
+
+    if updated_task:
+        _sync_ncss_to_main_task(updated_task)
+        schedule_excel_sync()
+    return updated_task
+
+def db_delete_ncss_task(task_id):
+    conn = get_ncss_db()
+    deleted = False
+    main_id = ""
+    try:
+        with conn:
+            _ensure_ncss_tasks_table(conn)
+            cur = conn.cursor()
+            cur.execute("SELECT main_task_id FROM ncss_tasks WHERE id = ?", (task_id,))
+            row = cur.fetchone()
+            main_id = (row["main_task_id"] if row and row["main_task_id"] else "").strip()
+            cur.execute("DELETE FROM ncss_tasks WHERE id = ?", (task_id,))
+            deleted = cur.rowcount > 0
+    finally:
+        conn.close()
+    if deleted and main_id:
+        t_conn = get_db()
+        try:
+            with t_conn:
+                t_conn.execute("DELETE FROM tasks WHERE id = ?", (main_id,))
+        finally:
+            t_conn.close()
+    if deleted:
+        schedule_excel_sync()
+    return deleted
 
 
 

@@ -43,7 +43,7 @@ def sftp_upload_dir(sftp, local_dir, remote_dir, uploaded_files=None):
         uploaded_files = []
     sftp_mkdir_safe(sftp, remote_dir)
     for entry in os.listdir(local_dir):
-        if entry in ['.git', '__pycache__', 'node_modules', 'venv', '.tools', 'desktop_app', 'android_app', 'deploy.py', 'deploy.log', 'run.bat', 'test_app.py', 'connect-server.bat', 'deploy-server.bat', 'ssh-server.bat', '.ngnc_secret', '.agents', '.system_generated', 'task.md', 'walkthrough.md', 'implementation_plan.md', 'PulseTrace.exe', 'ping-monitor.exe', 'Ping-monitor.zip', 'server.log', 'server.err.log', 'app.log', 'app_ssl.log', 'app.err.log', 'app.pid', 'ping-monitor.pid', 'tasks.db-wal', 'tasks.db-shm', 'backups', 'VLAN Search.exe_extracted', 'extracted_vlan_search'] or entry.endswith(('.exe', '.pid', '.apk')) or entry.startswith('VLAN Search'):
+        if entry in ['.git', '__pycache__', 'node_modules', 'venv', '.tools', 'desktop_app', 'android_app', 'deploy.py', 'deploy.log', 'run.bat', 'test_app.py', 'connect-server.bat', 'deploy-server.bat', 'ssh-server.bat', '.ngnc_secret', '.agents', '.system_generated', 'task.md', 'walkthrough.md', 'implementation_plan.md', 'PulseTrace.exe', 'ping-monitor.exe', 'Ping-monitor.zip', 'server.log', 'server.err.log', 'app.log', 'app_ssl.log', 'app.err.log', 'app.pid', 'ping-monitor.pid', 'tasks.db-wal', 'tasks.db-shm', 'ncss_tasks.db-wal', 'ncss_tasks.db-shm', 'projects.db-wal', 'projects.db-shm', 'duty_roster.db-wal', 'duty_roster.db-shm', 'engineer_breaks.db-wal', 'engineer_breaks.db-shm', 'backups', 'VLAN Search.exe_extracted', 'extracted_vlan_search'] or entry.endswith(('.exe', '.pid', '.apk', '.db-wal', '.db-shm')) or entry.startswith('VLAN Search'):
             continue
         local_path = os.path.join(local_dir, entry)
         remote_path = remote_dir + '/' + entry
@@ -51,7 +51,7 @@ def sftp_upload_dir(sftp, local_dir, remote_dir, uploaded_files=None):
         if os.path.isdir(local_path):
             sftp_upload_dir(sftp, local_path, remote_path, uploaded_files)
         else:
-            if entry in ['tasks.xlsx', 'tasks.db', 'customer_tracker_data.json']:
+            if entry in ['tasks.xlsx', 'tasks.db', 'ncss_tasks.db', 'projects.db', 'duty_roster.db', 'engineer_breaks.db', 'customer_tracker_data.json']:
                 try:
                     sftp.stat(remote_path)
                     print(f"--> Skipping upload of {entry} (remote database already exists and will be preserved)")

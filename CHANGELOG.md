@@ -3,6 +3,18 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.9.0] - 2026-12-01
+### Added
+- **NCSS Task Management Module** (`app.py`, `database.py`, `static/index.html`, `static/script.js`, `static/style.css`):
+  - Dedicated `/api/ncss-tasks` (`GET`, `POST`), `/api/ncss-tasks/<task_id>` (`PUT`, `DELETE`), and `/api/ncss-tasks/export` (`GET`) endpoints, plus live `ncss_summary` payload in `/api/dashboard`.
+  - Categories (`Installation`, `Troubleshooting / Support`, `Shifting / Migration`, `Configuration / CR`, `Other`), 2-way sync between `ncss_tasks.db` and main `tasks.db`, Admin-restricted unassignment guard, live active timers, assignment/transfer/pending/update/history modals, Portal Quick Links NCSS widget (`Unassigned`, `Pending`, `Today Total`), and Excel `NCSS_Tasks` export sheet.
+- **Modular SQLite Database Architecture** (`database.py`):
+  - Separated module tables into dedicated WAL-mode SQLite databases (`ncss_tasks.db`, `projects.db`, `duty_roster.db`, `engineer_breaks.db`) alongside `tasks.db`, with automatic one-time safe migration (`_migrate_legacy_tables_to_separate_dbs()`).
+- **Progressive Web App (PWA) Support** (`static/manifest.json`, `static/sw.js`, `static/favicon.ico`, `static/icons/*`, `static/index.html`, `static/script.js`):
+  - Added web app manifest (`NGNC Tasks`), service worker (`ngnc-tasks-pwa-v7`) with network-first `/api/` handling and stale-while-revalidate static shell caching, app shortcuts, and maskable/standard icons.
+- **Build & Packaging**:
+  - Updated `VERSION` to `1.9.0`, `strings.xml` to `v1.9.0`, and `.gitignore` / `.git/info/exclude` / `deploy.py` to protect all new modular `.db` files; built `v1.9.0` Desktop EXE & Android APK (`versionCode = 10900`).
+
 ## [1.8.2] - 2026-11-30
 ### Changed
 - Unified Desktop (`build_desktop.bat`) and Android (`build_android.bat`) build outputs into a single `builds/` directory (`builds/NGNC-Dashboard-Desktop-vX.Y.Z.exe` and `builds/NGNC-Dashboard-Android-vX.Y.Z.apk`) instead of separate nested dist/release folders.

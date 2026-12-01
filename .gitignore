@@ -62,6 +62,9 @@ ssl/server.key
 tasks.db
 tasks.db-wal
 tasks.db-shm
+*.db
+*.db-wal
+*.db-shm
 desktop_app/build/
 desktop_app/dist/
 desktop_app/*.spec

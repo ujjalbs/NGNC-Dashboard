@@ -2,6 +2,24 @@
 
 ---
 
+## v1.9.0 (2026-12-01) — NCSS Task Management Module, Modular SQLite Databases & PWA Support
+
+### Highlights
+- **NCSS Task Management Module**:
+  - Added live **NCSS Tasks** Quick Launcher widget inside the Portal Quick Links bar displaying real-time `Unassigned`, `Pending`, and `Today Total` counters (`db_get_ncss_summary` via `/api/dashboard`).
+  - Added full NCSS Task Management modal (`#ncssTasksModal`) with category tagging (`Installation`, `Troubleshooting / Support`, `Shifting / Migration`, `Configuration / CR`, `Other`), live duration timers, search & multi-filter controls (`Scope`, `User`, `Category`, `Status`), and dedicated sub-modals for **Assign / Transfer** (`#ncssReassignModal`), **Progress Update / Edit** (`#ncssUpdateModal`), **Move to Pending** (`#ncssPendingModal`), and **Assignment & Status History** (`#ncssHistoryModal`).
+  - Implemented backend REST endpoints (`/api/ncss-tasks`, `/api/ncss-tasks/<task_id>`, `/api/ncss-tasks/export`) with Admin-only unassignment enforcement, 2-way synchronization into `tasks.db` (`_sync_ncss_to_main_task`), and Excel export (`NCSS_Tasks` sheet).
+- **Modular SQLite Database Architecture (`database.py`)**:
+  - Split module storage into dedicated WAL-mode SQLite databases: `ncss_tasks.db`, `projects.db`, `duty_roster.db`, and `engineer_breaks.db` alongside `tasks.db`, with automatic one-time non-destructive migration (`_migrate_legacy_tables_to_separate_dbs()`).
+  - Updated `.gitignore`, `.git/info/exclude`, and `deploy.py` so live modular `.db` files are preserved on the server and excluded from Git commits.
+- **Progressive Web App (PWA) Support**:
+  - Added `static/manifest.json`, `static/sw.js` (`ngnc-tasks-pwa-v7`), `static/favicon.ico`, and `static/icons/` (`icon-192.png`, `icon-512.png`, `icon-maskable-192.png`, `icon-maskable-512.png`, `favicon.png`), wired into `static/index.html` and `static/script.js` (`beforeinstallprompt` & service worker registration).
+- **Versioned Artifacts (`v1.9.0`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.9.0.exe`
+  - `builds/NGNC-Dashboard-Android-v1.9.0.apk`
+
+---
+
 ## v1.8.2 (2026-11-30) — Unified Single-Folder Build Pipeline (`builds/`)
 
 ### Changes

@@ -2426,6 +2426,9 @@ document.addEventListener('DOMContentLoaded', () => {
             allRoster = data.roster || [];
             activeShifts = data.shifts || {};
             latestDutyStatus = data.duty_status || null;
+            if (data.ncss_summary && typeof updateNcssWidgetSummary === 'function') {
+                updateNcssWidgetSummary(data.ncss_summary);
+            }
             if (latestDutyStatus && Array.isArray(latestDutyStatus.quick_task_presets)) {
                 quickTaskPresets = latestDutyStatus.quick_task_presets;
             }
@@ -2455,7 +2458,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 u: (data.users || []).map(x => `${x.username}:${x.is_online}:${x.in_break}:${x.break_category}:${x.reports_access}`),
                 rLen: (data.roster || []).length,
                 bTotal: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_count : 0,
-                bSec: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_seconds : 0
+                bSec: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_seconds : 0,
+                ncss: data.ncss_summary || null
             });
             const hasChanged = (window.__lastStateFingerprint !== stateFingerprint);
             window.__lastStateFingerprint = stateFingerprint;
@@ -5553,6 +5557,936 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     }
+
+    // =========================================================================
+    // --- NCSS TASK MANAGEMENT MODULE ---
+    // =========================================================================
+    const btnOpenNcssTasks = document.getElementById('btnOpenNcssTasks');
+    const ncssTasksModal = document.getElementById('ncssTasksModal');
+    const btnCloseNcssTasksModal = document.getElementById('btnCloseNcssTasksModal');
+    const btnToggleAddNcssForm = document.getElementById('btnToggleAddNcssForm');
+    const btnCancelAddNcss = document.getElementById('btnCancelAddNcss');
+    const addNcssFormContainer = document.getElementById('addNcssFormContainer');
+    const createNcssTaskForm = document.getElementById('createNcssTaskForm');
+    const newNcssDescription = document.getElementById('newNcssDescription');
+    const newNcssCategorySelect = document.getElementById('newNcssCategorySelect');
+    const newNcssAssigneeSelect = document.getElementById('newNcssAssigneeSelect');
+    const btnNcssAddTask = document.getElementById('btnNcssAddTask');
+    const btnExportNcssTasks = document.getElementById('btnExportNcssTasks');
+
+    const statNcssTotal = document.getElementById('statNcssTotal');
+    const statNcssMine = document.getElementById('statNcssMine');
+    const statNcssProgress = document.getElementById('statNcssProgress');
+    const statNcssPending = document.getElementById('statNcssPending');
+    const statNcssCompleted = document.getElementById('statNcssCompleted');
+
+    const ncssWidgetUnassigned = document.getElementById('ncssWidgetUnassigned');
+    const ncssWidgetPending = document.getElementById('ncssWidgetPending');
+    const ncssWidgetToday = document.getElementById('ncssWidgetToday');
+    const btnNcssWidgetUnassigned = document.getElementById('btnNcssWidgetUnassigned');
+    const btnNcssWidgetPending = document.getElementById('btnNcssWidgetPending');
+    const btnNcssWidgetToday = document.getElementById('btnNcssWidgetToday');
+
+    function updateNcssWidgetSummary(summary) {
+        if (!summary) return;
+        const unCount = Number(summary.unassigned || 0);
+        const penCount = Number(summary.pending || 0);
+        const todCount = Number(summary.today_total || 0);
+        if (ncssWidgetUnassigned) ncssWidgetUnassigned.textContent = unCount;
+        if (ncssWidgetPending) ncssWidgetPending.textContent = penCount;
+        if (ncssWidgetToday) ncssWidgetToday.textContent = todCount;
+        if (btnNcssWidgetUnassigned) {
+            btnNcssWidgetUnassigned.classList.toggle('has-alert', unCount > 0);
+        }
+    }
+
+    const ncssSearchInput = document.getElementById('ncssSearchInput');
+    const ncssScopeFilter = document.getElementById('ncssScopeFilter');
+    const ncssAssigneeFilter = document.getElementById('ncssAssigneeFilter');
+    const ncssCategoryFilter = document.getElementById('ncssCategoryFilter');
+    const ncssStatusFilter = document.getElementById('ncssStatusFilter');
+    const ncssTasksTableBody = document.getElementById('ncssTasksTableBody');
+
+    const ncssReassignModal = document.getElementById('ncssReassignModal');
+    const btnCloseNcssReassignModal = document.getElementById('btnCloseNcssReassignModal');
+    const btnCancelNcssReassign = document.getElementById('btnCancelNcssReassign');
+    const btnConfirmNcssReassign = document.getElementById('btnConfirmNcssReassign');
+    const btnNcssAssignToMe = document.getElementById('btnNcssAssignToMe');
+    const ncssReassignTaskId = document.getElementById('ncssReassignTaskId');
+    const ncssReassignPreview = document.getElementById('ncssReassignPreview');
+    const ncssReassignUserSelect = document.getElementById('ncssReassignUserSelect');
+    const ncssReassignNote = document.getElementById('ncssReassignNote');
+
+    const ncssUpdateModal = document.getElementById('ncssUpdateModal');
+    const btnCloseNcssUpdateModal = document.getElementById('btnCloseNcssUpdateModal');
+    const btnCancelNcssUpdate = document.getElementById('btnCancelNcssUpdate');
+    const btnConfirmNcssUpdate = document.getElementById('btnConfirmNcssUpdate');
+    const ncssUpdateModalTitle = document.getElementById('ncssUpdateModalTitle');
+    const ncssUpdateTaskId = document.getElementById('ncssUpdateTaskId');
+    const ncssUpdateCategorySelect = document.getElementById('ncssUpdateCategorySelect');
+    const ncssUpdateDescInput = document.getElementById('ncssUpdateDescInput');
+    const ncssUpdateNoteInput = document.getElementById('ncssUpdateNoteInput');
+    const ncssUpdateStatusSelect = document.getElementById('ncssUpdateStatusSelect');
+
+    const ncssPendingModal = document.getElementById('ncssPendingModal');
+    const btnCloseNcssPendingModal = document.getElementById('btnCloseNcssPendingModal');
+    const btnCancelNcssPending = document.getElementById('btnCancelNcssPending');
+    const btnConfirmNcssPending = document.getElementById('btnConfirmNcssPending');
+    const ncssPendingTaskId = document.getElementById('ncssPendingTaskId');
+    const ncssPendingPreview = document.getElementById('ncssPendingPreview');
+    const ncssPendingReasonInput = document.getElementById('ncssPendingReasonInput');
+
+    const ncssHistoryModal = document.getElementById('ncssHistoryModal');
+    const btnCloseNcssHistoryModal = document.getElementById('btnCloseNcssHistoryModal');
+    const btnCloseNcssHistoryFooter = document.getElementById('btnCloseNcssHistoryFooter');
+    const ncssHistoryTitle = document.getElementById('ncssHistoryTitle');
+    const ncssHistoryMeta = document.getElementById('ncssHistoryMeta');
+    const ncssHistoryLogBox = document.getElementById('ncssHistoryLogBox');
+
+    let allNcssTasks = [];
+    let ncssUsersList = [];
+    let ncssLiveTimerInterval = null;
+
+    function formatNcssDateTimeCell(dtStr) {
+        if (!dtStr || dtStr === '—' || String(dtStr).trim() === '') {
+            return '<span style="color: var(--text-muted);">—</span>';
+        }
+        const cleaned = String(dtStr).trim();
+        if (cleaned.includes(' ')) {
+            const [dPart, tPart] = cleaned.split(' ');
+            return `<div style="line-height: 1.25;"><span style="font-size: 0.74rem; font-weight: 600;">${escapeHtml(dPart)}</span><br><span style="font-size: 0.7rem; color: var(--text-muted);">${escapeHtml(tPart || '')}</span></div>`;
+        }
+        return `<span style="font-size: 0.74rem;">${escapeHtml(cleaned)}</span>`;
+    }
+
+    function computeLiveNcssElapsed(startStr) {
+        if (!startStr || !String(startStr).trim()) {
+            return { text: '00:00:00', isOverHour: false };
+        }
+        const iso = String(startStr).trim().replace(' ', 'T');
+        const startDate = new Date(iso);
+        if (isNaN(startDate.getTime())) {
+            return { text: '—', isOverHour: false };
+        }
+        let diffSec = Math.floor((Date.now() - startDate.getTime()) / 1000);
+        if (diffSec < 0) diffSec = 0;
+        const days = Math.floor(diffSec / 86400);
+        const hrs = Math.floor((diffSec % 86400) / 3600);
+        const mins = Math.floor((diffSec % 3600) / 60);
+        const secs = diffSec % 60;
+        const pad = (n) => String(n).padStart(2, '0');
+        const hms = `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+        const text = days > 0 ? `${days}d ${hms}` : hms;
+        return { text, isOverHour: diffSec >= 3600 };
+    }
+
+    function updateLiveNcssTimers() {
+        if (!ncssTasksModal || ncssTasksModal.classList.contains('hidden')) return;
+        const nodes = ncssTasksModal.querySelectorAll('.ncss-live-timer[data-start]');
+        nodes.forEach(node => {
+            const st = node.getAttribute('data-start');
+            const info = computeLiveNcssElapsed(st);
+            const textSpan = node.querySelector('.ncss-timer-text');
+            if (textSpan) textSpan.textContent = info.text;
+            if (info.isOverHour) {
+                node.classList.add('over-hour');
+            } else {
+                node.classList.remove('over-hour');
+            }
+        });
+    }
+
+    function startNcssLiveTimerLoop() {
+        if (ncssLiveTimerInterval) clearInterval(ncssLiveTimerInterval);
+        ncssLiveTimerInterval = setInterval(updateLiveNcssTimers, 1000);
+    }
+
+    function stopNcssLiveTimerLoop() {
+        if (ncssLiveTimerInterval) {
+            clearInterval(ncssLiveTimerInterval);
+            ncssLiveTimerInterval = null;
+        }
+    }
+
+    async function populateNcssUsers() {
+        let fetchedUsers = [];
+        try {
+            const res = await fetch(`${API_BASE}/users`);
+            if (res.ok) fetchedUsers = await res.json();
+        } catch (e) {}
+
+        const nameMap = new Map();
+        const addUser = (u) => {
+            if (!u || !u.name) return;
+            const uname = String(u.username || '').trim().toLowerCase();
+            const dname = String(u.name).trim();
+            if (!dname || uname === 'admin' || dname.toLowerCase() === 'system administrator') return;
+            const key = dname.toLowerCase();
+            if (!nameMap.has(key)) {
+                nameMap.set(key, dname);
+            }
+        };
+        fetchedUsers.forEach(addUser);
+        if (Array.isArray(allUsers)) allUsers.forEach(addUser);
+
+        ncssUsersList = Array.from(nameMap.values()).sort((a, b) => a.localeCompare(b));
+
+        // Populate Create/Assign User Dropdown (defaults to Unassigned so user can simply Add Task or pick a user to auto-start)
+        if (newNcssAssigneeSelect) {
+            const prevVal = newNcssAssigneeSelect.value;
+            newNcssAssigneeSelect.innerHTML = `<option value="Unassigned">Unassigned (Assign Later)</option>`;
+            ncssUsersList.forEach(name => {
+                const opt = document.createElement('option');
+                opt.value = name;
+                opt.textContent = name;
+                newNcssAssigneeSelect.appendChild(opt);
+            });
+            if (prevVal && (prevVal === 'Unassigned' || ncssUsersList.includes(prevVal))) {
+                newNcssAssigneeSelect.value = prevVal;
+            } else {
+                newNcssAssigneeSelect.value = 'Unassigned';
+            }
+            refreshNcssAddButtonLabel();
+        }
+
+        // Populate Filter User Dropdown
+        if (ncssAssigneeFilter) {
+            const prevFilter = ncssAssigneeFilter.value || 'ALL';
+            ncssAssigneeFilter.innerHTML = `<option value="ALL">All Users</option><option value="Unassigned">Unassigned</option>`;
+            ncssUsersList.forEach(name => {
+                const opt = document.createElement('option');
+                opt.value = name;
+                opt.textContent = name;
+                ncssAssigneeFilter.appendChild(opt);
+            });
+            ncssAssigneeFilter.value = prevFilter;
+        }
+    }
+
+    async function loadAndRenderNcssTasks() {
+        if (!ncssTasksTableBody) return;
+        try {
+            const res = await fetch(`${API_BASE}/ncss-tasks`);
+            if (!res.ok) throw new Error('Failed to load NCSS tasks');
+            allNcssTasks = await res.json();
+            renderNcssTasksTable();
+        } catch (err) {
+            console.error('Error loading NCSS tasks:', err);
+            ncssTasksTableBody.innerHTML = `
+                <tr>
+                    <td colspan="9" style="text-align: center; color: #ef4444; padding: 2rem;">
+                        Failed to load NCSS tasks. Please try again.
+                    </td>
+                </tr>
+            `;
+        }
+    }
+
+    function isNcssTaskUnassigned(task) {
+        if (!task) return false;
+        const st = (task.status || '').trim();
+        const assigned = (task.assigned_to || 'Unassigned').trim().toLowerCase();
+        if (st === 'Unassigned') return true;
+        if (assigned === 'unassigned' && !task.start_time && st !== 'Completed') return true;
+        return false;
+    }
+
+    function refreshNcssAddButtonLabel() {
+        if (!btnNcssAddTask || !newNcssAssigneeSelect) return;
+        const selVal = (newNcssAssigneeSelect.value || 'Unassigned').trim();
+        if (selVal && selVal.toLowerCase() !== 'unassigned') {
+            btnNcssAddTask.innerHTML = `<i data-lucide="play" style="width: 15px; height: 15px;"></i> Add &amp; Start (${escapeHtml(selVal)})`;
+        } else {
+            btnNcssAddTask.innerHTML = `<i data-lucide="plus-circle" style="width: 15px; height: 15px;"></i> Add Task`;
+        }
+        if (window.lucide) window.lucide.createIcons();
+    }
+
+    function renderNcssTasksTable() {
+        if (!ncssTasksTableBody) return;
+        const myName = (currentUser && currentUser.name ? currentUser.name.trim().toLowerCase() : '');
+        const isAdmin = currentUser && currentUser.role === 'admin';
+
+        // Stats Summary
+        const total = allNcssTasks.length;
+        const mineCount = allNcssTasks.filter(t => (t.assigned_to || '').trim().toLowerCase() === myName).length;
+        const unassignedCount = allNcssTasks.filter(t => isNcssTaskUnassigned(t)).length;
+        const progressCount = allNcssTasks.filter(t => t.status === 'In Progress').length;
+        const pendingCount = allNcssTasks.filter(t => t.status === 'Pending' && !isNcssTaskUnassigned(t)).length;
+        const completedCount = allNcssTasks.filter(t => t.status === 'Completed').length;
+
+        const nowDt = new Date();
+        const todayIso = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-${String(nowDt.getDate()).padStart(2, '0')}`;
+        const todayCount = allNcssTasks.filter(t => String(t.created_at || '').startsWith(todayIso)).length;
+
+        updateNcssWidgetSummary({
+            unassigned: unassignedCount,
+            pending: pendingCount,
+            today_total: todayCount
+        });
+
+        if (statNcssTotal) statNcssTotal.textContent = total;
+        if (statNcssMine) statNcssMine.textContent = mineCount;
+        if (statNcssProgress) statNcssProgress.textContent = progressCount;
+        if (statNcssPending) statNcssPending.textContent = pendingCount;
+        if (statNcssCompleted) statNcssCompleted.textContent = completedCount;
+
+        // Filters
+        const searchVal = (ncssSearchInput ? ncssSearchInput.value : '').trim().toLowerCase();
+        const scopeVal = ncssScopeFilter ? ncssScopeFilter.value : 'ALL';
+        const userFilterVal = ncssAssigneeFilter ? ncssAssigneeFilter.value : 'ALL';
+        const catFilterVal = ncssCategoryFilter ? ncssCategoryFilter.value : 'ALL';
+        const statusVal = ncssStatusFilter ? ncssStatusFilter.value : 'ALL';
+
+        const filtered = allNcssTasks.filter(t => {
+            const unassigned = isNcssTaskUnassigned(t);
+            const effectiveStatus = unassigned ? 'Unassigned' : t.status;
+            const taskCat = (t.category || 'Other').trim();
+            if (scopeVal === 'MINE' && (t.assigned_to || '').trim().toLowerCase() !== myName) return false;
+            if (userFilterVal !== 'ALL' && (t.assigned_to || '').trim().toLowerCase() !== userFilterVal.toLowerCase()) return false;
+            if (catFilterVal !== 'ALL' && taskCat.toLowerCase() !== catFilterVal.toLowerCase()) return false;
+            if (statusVal !== 'ALL' && effectiveStatus !== statusVal) return false;
+            if (searchVal) {
+                const hay = `${t.id || ''} ${taskCat} ${t.description || ''} ${t.assigned_to || ''} ${t.assigned_by || ''} ${t.pending_reason || ''} ${t.latest_update || ''}`.toLowerCase();
+                if (!hay.includes(searchVal)) return false;
+            }
+            return true;
+        });
+
+        if (filtered.length === 0) {
+            ncssTasksTableBody.innerHTML = `
+                <tr>
+                    <td colspan="9" style="text-align: center; color: var(--text-muted); padding: 2.25rem;">
+                        No NCSS tasks found matching the current filters.
+                    </td>
+                </tr>
+            `;
+            return;
+        }
+
+        ncssTasksTableBody.innerHTML = '';
+        filtered.forEach(task => {
+            const tr = document.createElement('tr');
+            const unassigned = isNcssTaskUnassigned(task);
+
+            let statusCellHtml = '';
+            if (unassigned) {
+                // Show direct Assign button in Status column — assigning automatically starts the task!
+                statusCellHtml = `
+                    <button type="button" class="ncss-status-assign-btn btn-ncss-reassign" data-id="${escapeHtml(task.id)}" title="Assign user to auto-start this task">
+                        <i data-lucide="user-plus" style="width: 12px; height: 12px;"></i> Assign
+                    </button>
+                `;
+            } else {
+                let statusClass = 'pending';
+                if (task.status === 'Completed') statusClass = 'completed';
+                else if (task.status === 'In Progress') statusClass = 'in-progress';
+                statusCellHtml = `
+                    <span class="status-badge ${statusClass}" style="margin: 0 auto; font-size: 0.7rem; padding: 0.16rem 0.45rem; width: auto;">
+                        <span class="badge-dot"></span>
+                        ${escapeHtml(task.status)}
+                    </span>
+                `;
+            }
+
+            // Duration Cell (Live ticking timer for In Progress, final badge for Completed)
+            let durationHtml = '<span style="color: var(--text-muted);">—</span>';
+            if (!unassigned && task.status === 'In Progress' && task.start_time) {
+                const live = computeLiveNcssElapsed(task.start_time);
+                durationHtml = `
+                    <span class="ncss-live-timer ${live.isOverHour ? 'over-hour' : ''}" data-start="${escapeHtml(task.start_time)}" title="Live running duration">
+                        <span class="ncss-live-dot"></span>
+                        <span class="ncss-timer-text">${live.text}</span>
+                    </span>
+                `;
+            } else if (task.status === 'Completed') {
+                const durText = task.duration || '—';
+                durationHtml = `<span style="font-weight: 700; color: #10b981; font-size: 0.78rem;">${escapeHtml(durText)}</span>`;
+            } else if (!unassigned && task.status === 'Pending' && task.start_time) {
+                durationHtml = `<span style="font-size: 0.72rem; color: #f59e0b; font-weight: 600;">Paused</span>`;
+            }
+
+            const pendingReasonHtml = (!unassigned && task.status === 'Pending' && task.pending_reason)
+                ? `<div style="margin-top: 0.3rem; font-size: 0.72rem; color: #fbbf24; background: rgba(245, 158, 11, 0.1); border-left: 2px solid #f59e0b; padding: 0.18rem 0.45rem; border-radius: 0 4px 4px 0;"><strong>Pending:</strong> ${escapeHtml(task.pending_reason)}</div>`
+                : '';
+
+            const latestUpdateHtml = (task.latest_update && task.latest_update.trim())
+                ? `<div class="ncss-latest-update-box"><strong>Update:</strong> ${escapeHtml(task.latest_update)}</div>`
+                : '';
+
+            const assignedByHtml = task.assigned_by
+                ? `<div style="margin-top: 0.2rem; font-size: 0.68rem; color: var(--text-muted);">${unassigned ? 'Added by' : 'Assigned by'}: ${escapeHtml(task.assigned_by)}</div>`
+                : '';
+
+            const assignedUserBadge = unassigned ? `
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.25rem;">
+                    <span style="font-weight: 600; font-size: 0.76rem; color: var(--text-muted); font-style: italic;">Unassigned</span>
+                </div>
+            ` : `
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.25rem;">
+                    <span style="font-weight: 600; font-size: 0.78rem; color: #2dd4bf;">${escapeHtml(task.assigned_to)}</span>
+                    <div style="display: flex; flex-wrap: wrap; gap: 0.25rem; justify-content: center;">
+                        <button type="button" class="ncss-action-btn ncss-btn-assign btn-ncss-reassign" data-id="${escapeHtml(task.id)}" title="Transfer / Assign to another user">
+                            <i data-lucide="user-plus" style="width: 11px; height: 11px;"></i> Assign Other
+                        </button>
+                        ${isAdmin ? `
+                            <button type="button" class="ncss-action-btn ncss-btn-unassign btn-ncss-unassign" data-id="${escapeHtml(task.id)}" title="Admin: Unassign this task">
+                                <i data-lucide="user-minus" style="width: 11px; height: 11px;"></i> Unassign
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+
+            const canDelete = isAdmin || (myName && ((task.assigned_by || '').trim().toLowerCase() === myName || (task.assigned_to || '').trim().toLowerCase() === myName));
+
+            // Lifecycle Action Buttons (Pending / Finish / Update once assigned!)
+            let actionBtns = '';
+            if (!unassigned) {
+                if (task.status === 'In Progress') {
+                    actionBtns += `
+                        <button type="button" class="ncss-action-btn ncss-btn-update btn-ncss-update" data-id="${escapeHtml(task.id)}" title="Add Update / Edit Task">
+                            <i data-lucide="edit-3" style="width: 11px; height: 11px;"></i> Update
+                        </button>
+                        <button type="button" class="ncss-action-btn ncss-btn-pending btn-ncss-pending" data-id="${escapeHtml(task.id)}" title="Move to Pending">
+                            <i data-lucide="pause" style="width: 11px; height: 11px;"></i> Pending
+                        </button>
+                        <button type="button" class="ncss-action-btn ncss-btn-finish btn-ncss-finish" data-id="${escapeHtml(task.id)}" title="Finish Task">
+                            <i data-lucide="check-circle" style="width: 11px; height: 11px;"></i> Finish
+                        </button>
+                    `;
+                } else if (task.status === 'Pending') {
+                    actionBtns += `
+                        <button type="button" class="ncss-action-btn ncss-btn-start btn-ncss-start" data-id="${escapeHtml(task.id)}" title="Resume Task">
+                            <i data-lucide="play" style="width: 11px; height: 11px;"></i> Resume
+                        </button>
+                        <button type="button" class="ncss-action-btn ncss-btn-update btn-ncss-update" data-id="${escapeHtml(task.id)}" title="Add Update / Edit Task">
+                            <i data-lucide="edit-3" style="width: 11px; height: 11px;"></i> Update
+                        </button>
+                        <button type="button" class="ncss-action-btn ncss-btn-finish btn-ncss-finish" data-id="${escapeHtml(task.id)}" title="Finish Task">
+                            <i data-lucide="check-circle" style="width: 11px; height: 11px;"></i> Finish
+                        </button>
+                    `;
+                } else if (task.status === 'Completed') {
+                    actionBtns += `
+                        <button type="button" class="ncss-action-btn ncss-btn-update btn-ncss-update" data-id="${escapeHtml(task.id)}" title="Add Update / Remark">
+                            <i data-lucide="edit-3" style="width: 11px; height: 11px;"></i> Update
+                        </button>
+                        <button type="button" class="ncss-action-btn ncss-btn-start btn-ncss-start" data-id="${escapeHtml(task.id)}" title="Reopen Task">
+                            <i data-lucide="rotate-ccw" style="width: 11px; height: 11px;"></i> Reopen
+                        </button>
+                    `;
+                }
+            } else {
+                actionBtns += `
+                    <button type="button" class="ncss-action-btn ncss-btn-update btn-ncss-update" data-id="${escapeHtml(task.id)}" title="Edit / Add Update">
+                        <i data-lucide="edit-3" style="width: 11px; height: 11px;"></i> Update
+                    </button>
+                `;
+            }
+
+            actionBtns += `
+                <button type="button" class="ncss-action-btn ncss-btn-history btn-ncss-history" data-id="${escapeHtml(task.id)}" title="View Assignment & Update Log">
+                    <i data-lucide="history" style="width: 11px; height: 11px;"></i> Log
+                </button>
+            `;
+
+            if (canDelete) {
+                actionBtns += `
+                    <button type="button" class="ncss-action-btn ncss-btn-delete btn-ncss-delete" data-id="${escapeHtml(task.id)}" title="Delete NCSS Task">
+                        <i data-lucide="trash-2" style="width: 11px; height: 11px;"></i>
+                    </button>
+                `;
+            }
+
+            const catVal = (task.category || 'Other').trim();
+            let catClass = 'ncss-cat-other';
+            if (catVal.toLowerCase().startsWith('install')) catClass = 'ncss-cat-installation';
+            else if (catVal.toLowerCase().startsWith('trouble')) catClass = 'ncss-cat-troubleshooting';
+            else if (catVal.toLowerCase().startsWith('shift')) catClass = 'ncss-cat-shifting';
+            else if (catVal.toLowerCase().startsWith('config')) catClass = 'ncss-cat-configuration';
+            const catBadgeHtml = `<div><span class="ncss-cat-badge ${catClass}">${escapeHtml(catVal)}</span></div>`;
+
+            const linkedMainBadge = (task.main_task_id && !unassigned)
+                ? `<div style="margin-top: 0.22rem; font-size: 0.65rem; color: #38bdf8; font-weight: 600;" title="Synced with Main Task List">${escapeHtml(task.main_task_id)}</div>`
+                : '';
+
+            tr.innerHTML = `
+                <td style="text-align: center; vertical-align: top;">
+                    <span style="font-weight: 700; color: #2dd4bf; background: rgba(20, 184, 166, 0.12); padding: 0.2rem 0.45rem; border-radius: var(--radius-sm); font-size: 0.72rem; display: inline-block;">${escapeHtml(task.id)}</span>
+                    ${linkedMainBadge}
+                </td>
+                <td class="col-description" style="text-align: left; vertical-align: top;">
+                    ${catBadgeHtml}
+                    <div style="font-weight: 500; font-size: 0.81rem; line-height: 1.42; word-break: break-word; white-space: normal; color: var(--text-main);">${escapeHtml(task.description || '')}</div>
+                    ${pendingReasonHtml}
+                    ${latestUpdateHtml}
+                    ${assignedByHtml}
+                </td>
+                <td style="text-align: center; vertical-align: top;">${assignedUserBadge}</td>
+                <td style="text-align: center; vertical-align: top;">${formatNcssDateTimeCell(task.assigned_time)}</td>
+                <td style="text-align: center; vertical-align: top;">${formatNcssDateTimeCell(task.start_time)}</td>
+                <td style="text-align: center; vertical-align: top;">${formatNcssDateTimeCell(task.end_time)}</td>
+                <td style="text-align: center; vertical-align: top;">${durationHtml}</td>
+                <td style="text-align: center; vertical-align: top;">${statusCellHtml}</td>
+                <td style="text-align: center; vertical-align: top;">
+                    <div class="ncss-action-group">${actionBtns}</div>
+                </td>
+            `;
+
+            ncssTasksTableBody.appendChild(tr);
+        });
+
+        // Attach Row Event Listeners
+        ncssTasksTableBody.querySelectorAll('.btn-ncss-start').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const tid = btn.getAttribute('data-id');
+                await updateNcssTaskStatus(tid, { status: 'In Progress' }, 'Task resumed (In Progress)!');
+            });
+        });
+
+        ncssTasksTableBody.querySelectorAll('.btn-ncss-finish').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const tid = btn.getAttribute('data-id');
+                if (!confirm(`Mark NCSS task ${tid} as Completed / Finished?`)) return;
+                await updateNcssTaskStatus(tid, { status: 'Completed' }, 'Task marked as Completed!');
+            });
+        });
+
+        ncssTasksTableBody.querySelectorAll('.btn-ncss-pending').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const tid = btn.getAttribute('data-id');
+                const task = allNcssTasks.find(t => t.id === tid);
+                if (!task) return;
+                if (ncssPendingTaskId) ncssPendingTaskId.value = tid;
+                if (ncssPendingPreview) ncssPendingPreview.textContent = `${task.id}: ${task.description}`;
+                if (ncssPendingReasonInput) ncssPendingReasonInput.value = task.pending_reason || '';
+                if (ncssPendingModal) ncssPendingModal.classList.remove('hidden');
+            });
+        });
+
+        ncssTasksTableBody.querySelectorAll('.btn-ncss-update').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const tid = btn.getAttribute('data-id');
+                const task = allNcssTasks.find(t => t.id === tid);
+                if (!task) return;
+                if (ncssUpdateTaskId) ncssUpdateTaskId.value = tid;
+                if (ncssUpdateModalTitle) ncssUpdateModalTitle.textContent = `Update NCSS Task — ${task.id}`;
+                if (ncssUpdateCategorySelect) ncssUpdateCategorySelect.value = task.category || 'Other';
+                if (ncssUpdateDescInput) ncssUpdateDescInput.value = task.description || '';
+                if (ncssUpdateNoteInput) ncssUpdateNoteInput.value = '';
+                if (ncssUpdateStatusSelect) {
+                    ncssUpdateStatusSelect.value = '';
+                    ncssUpdateStatusSelect.disabled = isNcssTaskUnassigned(task);
+                }
+                if (ncssUpdateModal) ncssUpdateModal.classList.remove('hidden');
+                if (ncssUpdateNoteInput) ncssUpdateNoteInput.focus();
+            });
+        });
+
+        ncssTasksTableBody.querySelectorAll('.btn-ncss-reassign').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const tid = btn.getAttribute('data-id');
+                const task = allNcssTasks.find(t => t.id === tid);
+                if (!task) return;
+                if (ncssUsersList.length === 0) await populateNcssUsers();
+                const unassigned = isNcssTaskUnassigned(task);
+                if (ncssReassignTaskId) ncssReassignTaskId.value = tid;
+                if (ncssReassignPreview) {
+                    ncssReassignPreview.innerHTML = `<strong>${escapeHtml(task.id)}</strong> — ${unassigned ? '<span style="color:#fbbf24; font-weight:700;">Unassigned (Will auto-start on assign)</span>' : `Current Assignee: <span style="color:#2dd4bf; font-weight:700;">${escapeHtml(task.assigned_to)}</span>`}<br><span style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(task.description)}</span>`;
+                }
+                if (ncssReassignUserSelect) {
+                    ncssReassignUserSelect.innerHTML = `<option value="">-- Choose User from List --</option>`;
+                    if (isAdmin && !unassigned) {
+                        const unOpt = document.createElement('option');
+                        unOpt.value = 'Unassigned';
+                        unOpt.textContent = 'Unassigned (Remove Assignee — Admin)';
+                        ncssReassignUserSelect.appendChild(unOpt);
+                    }
+                    ncssUsersList.forEach(name => {
+                        const opt = document.createElement('option');
+                        opt.value = name;
+                        opt.textContent = name + (name.toLowerCase() === (task.assigned_to || '').toLowerCase() ? ' (Current)' : '');
+                        ncssReassignUserSelect.appendChild(opt);
+                    });
+                }
+                if (btnConfirmNcssReassign) {
+                    btnConfirmNcssReassign.textContent = unassigned ? 'Assign & Start' : 'Transfer Task';
+                }
+                if (btnNcssAssignToMe) {
+                    const hasMyUser = currentUser && currentUser.name && currentUser.name.toLowerCase() !== 'system administrator';
+                    btnNcssAssignToMe.style.display = hasMyUser ? 'inline-flex' : 'none';
+                }
+                if (ncssReassignNote) ncssReassignNote.value = '';
+                if (ncssReassignModal) ncssReassignModal.classList.remove('hidden');
+            });
+        });
+
+        ncssTasksTableBody.querySelectorAll('.btn-ncss-unassign').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const tid = btn.getAttribute('data-id');
+                const task = allNcssTasks.find(t => t.id === tid);
+                if (!task) return;
+                if (!confirm(`Unassign NCSS task ${tid} from ${task.assigned_to}? It will return to Unassigned status.`)) return;
+                await updateNcssTaskStatus(
+                    tid,
+                    { assigned_to: 'Unassigned', status: 'Unassigned' },
+                    `Task ${tid} has been unassigned.`
+                );
+            });
+        });
+
+        ncssTasksTableBody.querySelectorAll('.btn-ncss-history').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const tid = btn.getAttribute('data-id');
+                const task = allNcssTasks.find(t => t.id === tid);
+                if (!task) return;
+                if (ncssHistoryTitle) ncssHistoryTitle.textContent = `NCSS History — ${task.id}`;
+                if (ncssHistoryMeta) {
+                    ncssHistoryMeta.innerHTML = `
+                        <div><span style="color:var(--text-muted);">Assigned To:</span> <strong style="color:#2dd4bf;">${escapeHtml(task.assigned_to || 'Unassigned')}</strong></div>
+                        <div><span style="color:var(--text-muted);">Status:</span> <strong>${escapeHtml(isNcssTaskUnassigned(task) ? 'Unassigned' : task.status)}</strong></div>
+                        <div><span style="color:var(--text-muted);">Assign Time:</span> <strong>${escapeHtml(task.assigned_time || '—')}</strong></div>
+                        <div><span style="color:var(--text-muted);">Start Time:</span> <strong>${escapeHtml(task.start_time || '—')}</strong></div>
+                        <div><span style="color:var(--text-muted);">End Time:</span> <strong>${escapeHtml(task.end_time || '—')}</strong></div>
+                        <div><span style="color:var(--text-muted);">Duration:</span> <strong>${escapeHtml(task.duration || (task.status === 'In Progress' && task.start_time ? computeLiveNcssElapsed(task.start_time).text : '—'))}</strong></div>
+                    `;
+                }
+                if (ncssHistoryLogBox) {
+                    ncssHistoryLogBox.textContent = task.assignment_history || 'No assignment history recorded yet.';
+                }
+                if (ncssHistoryModal) ncssHistoryModal.classList.remove('hidden');
+            });
+        });
+
+        ncssTasksTableBody.querySelectorAll('.btn-ncss-delete').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const tid = btn.getAttribute('data-id');
+                if (!confirm(`Permanently delete NCSS task ${tid}?`)) return;
+                try {
+                    const res = await fetch(`${API_BASE}/ncss-tasks/${encodeURIComponent(tid)}`, { method: 'DELETE' });
+                    if (!res.ok) throw new Error('Failed to delete NCSS task');
+                    showToast(`NCSS task ${tid} deleted.`, 'success');
+                    await loadAndRenderNcssTasks();
+                    refreshMainDashboardAfterNcss();
+                } catch (err) {
+                    showToast(err.message || 'Delete failed.', 'error');
+                }
+            });
+        });
+
+        if (window.lucide) window.lucide.createIcons();
+    }
+
+    function refreshMainDashboardAfterNcss() {
+        window.__lastStateFingerprint = '';
+        if (typeof fetchTasks === 'function') {
+            fetchTasks();
+        }
+    }
+
+    async function submitNewNcssTask() {
+        const desc = newNcssDescription ? newNcssDescription.value.trim() : '';
+        const category = (newNcssCategorySelect ? newNcssCategorySelect.value.trim() : '') || 'Other';
+        const assignee = (newNcssAssigneeSelect ? newNcssAssigneeSelect.value.trim() : '') || 'Unassigned';
+        if (!desc) {
+            showToast('Please enter NCSS task description.', 'warning');
+            return;
+        }
+        const actor = currentUser && currentUser.name ? currentUser.name : 'Admin';
+        const isUnassigned = assignee.toLowerCase() === 'unassigned';
+        try {
+            const res = await fetch(`${API_BASE}/ncss-tasks`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    category: category,
+                    description: desc,
+                    assigned_to: assignee,
+                    assigned_by: actor
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.message || 'Failed to add NCSS task');
+            if (newNcssDescription) newNcssDescription.value = '';
+            if (newNcssAssigneeSelect) {
+                newNcssAssigneeSelect.value = 'Unassigned';
+                refreshNcssAddButtonLabel();
+            }
+            if (isUnassigned) {
+                showToast(`NCSS task ${data.task.id} added! Click Assign to assign & auto-start.`, 'success');
+            } else {
+                const syncTag = data.task.main_task_id ? ` (Synced to Main Task List: ${data.task.main_task_id})` : '';
+                showToast(`NCSS task ${data.task.id} assigned to ${assignee} & started!${syncTag}`, 'success');
+                refreshMainDashboardAfterNcss();
+            }
+            await loadAndRenderNcssTasks();
+        } catch (err) {
+            showToast(err.message || 'Error creating NCSS task.', 'error');
+        }
+    }
+
+    async function updateNcssTaskStatus(taskId, payload, successMsg) {
+        const actor = currentUser && currentUser.name ? currentUser.name : 'User';
+        try {
+            const res = await fetch(`${API_BASE}/ncss-tasks/${encodeURIComponent(taskId)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...payload, updated_by: actor })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.message || 'Failed to update NCSS task');
+            showToast(successMsg, 'success');
+            await loadAndRenderNcssTasks();
+            refreshMainDashboardAfterNcss();
+            return true;
+        } catch (err) {
+            showToast(err.message || 'Connection error updating NCSS task.', 'error');
+            return false;
+        }
+    }
+
+    async function openNcssModalWithFilter(presetStatus = 'ALL') {
+        if (!ncssTasksModal) return;
+        if (ncssStatusFilter) ncssStatusFilter.value = presetStatus;
+        if (ncssScopeFilter) ncssScopeFilter.value = 'ALL';
+        if (ncssAssigneeFilter) ncssAssigneeFilter.value = 'ALL';
+        ncssTasksModal.classList.remove('hidden');
+        const content = ncssTasksModal.querySelector('.modal-content-deck');
+        if (content) {
+            content.style.transform = 'translateY(16px)';
+            setTimeout(() => { content.style.transform = 'translateY(0)'; }, 10);
+        }
+        await populateNcssUsers();
+        await loadAndRenderNcssTasks();
+        startNcssLiveTimerLoop();
+        if (window.lucide) window.lucide.createIcons();
+    }
+
+    if (btnOpenNcssTasks) {
+        btnOpenNcssTasks.addEventListener('click', () => openNcssModalWithFilter('ALL'));
+    }
+    if (btnNcssWidgetUnassigned) {
+        btnNcssWidgetUnassigned.addEventListener('click', () => openNcssModalWithFilter('Unassigned'));
+    }
+    if (btnNcssWidgetPending) {
+        btnNcssWidgetPending.addEventListener('click', () => openNcssModalWithFilter('Pending'));
+    }
+    if (btnNcssWidgetToday) {
+        btnNcssWidgetToday.addEventListener('click', () => openNcssModalWithFilter('ALL'));
+    }
+
+    if (btnCloseNcssTasksModal) {
+        btnCloseNcssTasksModal.addEventListener('click', () => {
+            stopNcssLiveTimerLoop();
+            if (ncssTasksModal) ncssTasksModal.classList.add('hidden');
+        });
+    }
+
+    if (btnToggleAddNcssForm && addNcssFormContainer) {
+        btnToggleAddNcssForm.addEventListener('click', () => {
+            addNcssFormContainer.classList.toggle('hidden');
+            if (!addNcssFormContainer.classList.contains('hidden') && newNcssDescription) {
+                newNcssDescription.focus();
+            }
+        });
+    }
+
+    if (btnCancelAddNcss && addNcssFormContainer) {
+        btnCancelAddNcss.addEventListener('click', () => {
+            addNcssFormContainer.classList.add('hidden');
+        });
+    }
+
+    if (newNcssAssigneeSelect) {
+        newNcssAssigneeSelect.addEventListener('change', refreshNcssAddButtonLabel);
+    }
+
+    if (createNcssTaskForm) {
+        createNcssTaskForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            await submitNewNcssTask();
+        });
+    }
+
+    if (btnExportNcssTasks) {
+        btnExportNcssTasks.addEventListener('click', () => {
+            const tok = encodeURIComponent(localStorage.getItem('ngncAuthToken') || '');
+            window.location.href = `${API_BASE}/ncss-tasks/export?token=${tok}`;
+        });
+    }
+
+    if (ncssSearchInput) ncssSearchInput.addEventListener('input', renderNcssTasksTable);
+    if (ncssScopeFilter) ncssScopeFilter.addEventListener('change', renderNcssTasksTable);
+    if (ncssAssigneeFilter) ncssAssigneeFilter.addEventListener('change', renderNcssTasksTable);
+    if (ncssCategoryFilter) ncssCategoryFilter.addEventListener('change', renderNcssTasksTable);
+    if (ncssStatusFilter) ncssStatusFilter.addEventListener('change', renderNcssTasksTable);
+
+    // Reassign / Assign Sub-modal Handlers
+    const closeNcssReassign = () => { if (ncssReassignModal) ncssReassignModal.classList.add('hidden'); };
+    if (btnCloseNcssReassignModal) btnCloseNcssReassignModal.addEventListener('click', closeNcssReassign);
+    if (btnCancelNcssReassign) btnCancelNcssReassign.addEventListener('click', closeNcssReassign);
+    if (btnNcssAssignToMe) {
+        btnNcssAssignToMe.addEventListener('click', async () => {
+            const tid = ncssReassignTaskId ? ncssReassignTaskId.value : '';
+            const myName = currentUser && currentUser.name ? currentUser.name.trim() : '';
+            const note = ncssReassignNote ? ncssReassignNote.value.trim() : '';
+            if (!tid || !myName) return;
+            const ok = await updateNcssTaskStatus(
+                tid,
+                { assigned_to: myName, transfer_note: note },
+                `Task ${tid} assigned to ${myName} & started automatically!`
+            );
+            if (ok) closeNcssReassign();
+        });
+    }
+    if (btnConfirmNcssReassign) {
+        btnConfirmNcssReassign.addEventListener('click', async () => {
+            const tid = ncssReassignTaskId ? ncssReassignTaskId.value : '';
+            const targetUser = ncssReassignUserSelect ? ncssReassignUserSelect.value.trim() : '';
+            const note = ncssReassignNote ? ncssReassignNote.value.trim() : '';
+            if (!tid || !targetUser) {
+                showToast('Please select a user from the list.', 'warning');
+                return;
+            }
+            const isUnassigning = targetUser.toLowerCase() === 'unassigned';
+            const ok = await updateNcssTaskStatus(
+                tid,
+                isUnassigning
+                    ? { assigned_to: 'Unassigned', status: 'Unassigned', transfer_note: note }
+                    : { assigned_to: targetUser, transfer_note: note },
+                isUnassigning
+                    ? `Task ${tid} unassigned successfully!`
+                    : `Task ${tid} assigned to ${targetUser} & started!`
+            );
+            if (ok) closeNcssReassign();
+        });
+    }
+
+    // Update / Progress Note Sub-modal Handlers
+    const closeNcssUpdate = () => { if (ncssUpdateModal) ncssUpdateModal.classList.add('hidden'); };
+    if (btnCloseNcssUpdateModal) btnCloseNcssUpdateModal.addEventListener('click', closeNcssUpdate);
+    if (btnCancelNcssUpdate) btnCancelNcssUpdate.addEventListener('click', closeNcssUpdate);
+    if (btnConfirmNcssUpdate) {
+        btnConfirmNcssUpdate.addEventListener('click', async () => {
+            const tid = ncssUpdateTaskId ? ncssUpdateTaskId.value : '';
+            const newCat = ncssUpdateCategorySelect ? ncssUpdateCategorySelect.value.trim() : '';
+            const newDesc = ncssUpdateDescInput ? ncssUpdateDescInput.value.trim() : '';
+            const note = ncssUpdateNoteInput ? ncssUpdateNoteInput.value.trim() : '';
+            const newStatus = ncssUpdateStatusSelect ? ncssUpdateStatusSelect.value.trim() : '';
+            if (!tid) return;
+            if (!newDesc && !note && !newStatus && !newCat) {
+                showToast('Please enter an update note or change details.', 'warning');
+                return;
+            }
+            const payload = {};
+            if (newCat) payload.category = newCat;
+            if (newDesc) payload.description = newDesc;
+            if (note) payload.update_note = note;
+            if (newStatus) payload.status = newStatus;
+            const ok = await updateNcssTaskStatus(tid, payload, `Task ${tid} updated successfully!`);
+            if (ok) closeNcssUpdate();
+        });
+    }
+
+    // Pending Reason Sub-modal Handlers
+    const closeNcssPending = () => { if (ncssPendingModal) ncssPendingModal.classList.add('hidden'); };
+    if (btnCloseNcssPendingModal) btnCloseNcssPendingModal.addEventListener('click', closeNcssPending);
+    if (btnCancelNcssPending) btnCancelNcssPending.addEventListener('click', closeNcssPending);
+    if (btnConfirmNcssPending) {
+        btnConfirmNcssPending.addEventListener('click', async () => {
+            const tid = ncssPendingTaskId ? ncssPendingTaskId.value : '';
+            const reason = ncssPendingReasonInput ? ncssPendingReasonInput.value.trim() : '';
+            if (!reason) {
+                showToast('Please enter a pending reason.', 'warning');
+                return;
+            }
+            const ok = await updateNcssTaskStatus(
+                tid,
+                { status: 'Pending', pending_reason: reason },
+                `Task ${tid} moved to Pending.`
+            );
+            if (ok) closeNcssPending();
+        });
+    }
+
+    // History Sub-modal Handlers
+    const closeNcssHistory = () => { if (ncssHistoryModal) ncssHistoryModal.classList.add('hidden'); };
+    if (btnCloseNcssHistoryModal) btnCloseNcssHistoryModal.addEventListener('click', closeNcssHistory);
+    if (btnCloseNcssHistoryFooter) btnCloseNcssHistoryFooter.addEventListener('click', closeNcssHistory);
+
+    // ==========================================
+    // PWA (Progressive Web App) Service Worker & Install Flow
+    // ==========================================
+    let deferredPwaPrompt = null;
+    const btnInstallPwa = document.getElementById('btnInstallPwa');
+    const btnLoginInstallPwa = document.getElementById('btnLoginInstallPwa');
+
+    // Register Service Worker
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('/sw.js')
+                .then(reg => {
+                    console.log('[PWA] Service Worker registered successfully with scope:', reg.scope);
+                })
+                .catch(err => {
+                    console.warn('[PWA] Service Worker registration failed:', err);
+                });
+        });
+    }
+
+    // Capture beforeinstallprompt event (Chrome, Edge, Android)
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPwaPrompt = e;
+
+        // Show install buttons if not already in standalone mode
+        const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+        if (!isStandalone) {
+            if (btnInstallPwa) {
+                btnInstallPwa.style.display = 'inline-flex';
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            }
+            if (btnLoginInstallPwa) {
+                btnLoginInstallPwa.style.display = 'inline-flex';
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            }
+        }
+    });
+
+    async function triggerPwaInstall() {
+        if (!deferredPwaPrompt) {
+            showToast("To install: on Chrome/Edge click the Install icon in the address bar, or tap 'Add to Home screen' in your mobile browser menu.", "info");
+            return;
+        }
+
+        deferredPwaPrompt.prompt();
+        const { outcome } = await deferredPwaPrompt.userChoice;
+        console.log('[PWA] User choice outcome:', outcome);
+        deferredPwaPrompt = null;
+
+        if (outcome === 'accepted') {
+            if (btnInstallPwa) btnInstallPwa.style.display = 'none';
+            if (btnLoginInstallPwa) btnLoginInstallPwa.style.display = 'none';
+            showToast("App installed successfully!", "success");
+        }
+    }
+
+    if (btnInstallPwa) {
+        btnInstallPwa.addEventListener('click', triggerPwaInstall);
+    }
+    if (btnLoginInstallPwa) {
+        btnLoginInstallPwa.addEventListener('click', triggerPwaInstall);
+    }
+
+    window.addEventListener('appinstalled', () => {
+        console.log('[PWA] NGNC Task Manager successfully installed as native app.');
+        deferredPwaPrompt = null;
+        if (btnInstallPwa) btnInstallPwa.style.display = 'none';
+        if (btnLoginInstallPwa) btnLoginInstallPwa.style.display = 'none';
+        showToast("NGNC Task Manager installed! You can now launch it directly from your Apps/Desktop.", "success");
+    });
+
 
     // --- Run Auth Setup on Boot ---
     checkAuth();
