@@ -1921,12 +1921,12 @@ class NGNCDesktopApp(ctk.CTk):
         frow = ctk.CTkFrame(self.tab_wa, fg_color="transparent")
         frow.pack(fill="x", pady=(0, 4))
         self.wa_filter_btns = {}
-        for dkey, dlbl in [("relevant", "All Relevant"), ("installation", "Install"), ("troubleshoot", "T-Shoot"), ("all", "All Msg")]:
+        for dkey, dlbl in [("relevant", "All"), ("installation", "Install"), ("troubleshoot", "T-Shoot"), ("sat", "SAT"), ("all", "All Msg")]:
             b = ctk.CTkButton(
                 frow,
                 text=dlbl,
                 height=25,
-                width=74,
+                width=58,
                 font=ctk.CTkFont(size=10, weight="bold"),
                 fg_color="#0284c7" if dkey == "relevant" else "#1e293b",
                 hover_color="#0369a1",
@@ -1995,6 +1995,7 @@ class NGNCDesktopApp(ctk.CTk):
             ("Dashboard", "/", "#0284c7"),
             ("WhatsApp Ops", "/whatsapp/", "#059669"),
             ("Troubleshoot Only", "/whatsapp/?domain=troubleshoot", "#ea580c"),
+            ("SAT Only", "/whatsapp/?domain=sat", "#7e22ce"),
             ("Customer Tracker", "/customer-tracker", "#1e293b"),
             ("OLT T-Shoot", "/olt-t-shoot", "#1e293b"),
             ("VLAN Search", "/vlan-search", "#1e293b"),
@@ -2358,7 +2359,7 @@ class NGNCDesktopApp(ctk.CTk):
             else:
                 self.wa_conn_lbl.configure(text=f"WA: {bst}", text_color="#f87171")
             self.wa_counts_lbl.configure(
-                text=f"Inst:{st.get('today_installation', 0)} | TS:{st.get('today_troubleshoot', 0)} | Act:{st.get('unlinked_actionable', 0)}"
+                text=f"Inst:{st.get('today_installation', 0)} | TS:{st.get('today_troubleshoot', 0)} | SAT:{st.get('today_sat', 0)}"
             )
 
         for w in self.wa_scroll.winfo_children():

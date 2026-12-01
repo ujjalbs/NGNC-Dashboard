@@ -3135,6 +3135,7 @@ def whatsapp_redirect():
 @app.route("/whatsapp/")
 @app.route("/whatsapp/troubleshoot")
 @app.route("/whatsapp/installation")
+@app.route("/whatsapp/sat")
 def whatsapp_index():
     resp = send_from_directory("static/whatsapp", "index.html")
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -3427,7 +3428,8 @@ def wa_create_task_from_message(msg_id):
     if status not in ("Pending", "In Progress", "Completed"):
         status = "In Progress"
 
-    domain_tag = "WA-INSTALL" if msg.get("ngnc_domain") == "installation" else "WA-TSHOOT"
+    dom = msg.get("ngnc_domain")
+    domain_tag = "WA-INSTALL" if dom == "installation" else ("WA-SAT" if dom == "sat" else "WA-TSHOOT")
     ids = msg.get("extracted_ids") or []
     id_part = f" | ID:{','.join(ids[:2])}" if ids else ""
     group_short = (msg.get("chat_title") or "WhatsApp")[:28]

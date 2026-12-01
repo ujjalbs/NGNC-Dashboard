@@ -2848,7 +2848,7 @@ def db_prune_wa_groups_to_tagged():
         with conn:
             _ensure_whatsapp_tables(conn)
             cur = conn.execute(
-                "DELETE FROM wa_groups WHERE group_tag NOT IN ('installation', 'troubleshoot', 'both')"
+                "DELETE FROM wa_groups WHERE group_tag NOT IN ('installation', 'troubleshoot', 'both', 'sat')"
             )
             conn.execute("DELETE FROM wa_messages WHERE chat_jid NOT IN (SELECT jid FROM wa_groups)")
             return int(cur.rowcount or 0)
@@ -2867,16 +2867,17 @@ def db_get_wa_groups():
                LEFT JOIN (
                    SELECT chat_jid,
                           COUNT(*) AS msg_cnt,
-                          SUM(CASE WHEN ngnc_domain IN ('installation','troubleshoot') THEN 1 ELSE 0 END) AS rel_cnt
+                          SUM(CASE WHEN ngnc_domain IN ('installation','troubleshoot','sat') THEN 1 ELSE 0 END) AS rel_cnt
                    FROM wa_messages
                    GROUP BY chat_jid
                ) m ON m.chat_jid = g.jid
                ORDER BY CASE g.group_tag
                           WHEN 'both' THEN 0
-                          WHEN 'installation' THEN 1
-                          WHEN 'troubleshoot' THEN 2
-                          WHEN 'unassigned' THEN 3
-                          ELSE 4
+                          WHEN 'sat' THEN 1
+                          WHEN 'installation' THEN 2
+                          WHEN 'troubleshoot' THEN 3
+                          WHEN 'unassigned' THEN 4
+                          ELSE 5
                         END,
                         g.last_message_at DESC,
                         g.title ASC"""
@@ -2887,7 +2888,7 @@ def db_get_wa_groups():
 
 
 def db_set_wa_group_tag(jid, group_tag, title=None):
-    allowed = ("installation", "troubleshoot", "both", "ignored", "unassigned")
+    allowed = ("installation", "troubleshoot", "both", "sat", "ignored", "unassigned")
     tag = group_tag if group_tag in allowed else "unassigned"
     now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
     conn = get_whatsapp_db()
@@ -3037,7 +3038,7 @@ def db_get_wa_messages(
         params = []
 
         if tagged_only:
-            where.append("COALESCE(g.group_tag, 'unassigned') IN ('installation', 'troubleshoot', 'both')")
+            where.append("COALESCE(g.group_tag, 'unassigned') IN ('installation', 'troubleshoot', 'both', 'sat')")
 
         if hours and int(hours) > 0:
             cutoff_ts = int((get_local_now() - datetime.timedelta(hours=int(hours))).timestamp())
@@ -3045,7 +3046,12 @@ def db_get_wa_messages(
             params.append(cutoff_ts)
 
         if domain == "relevant":
-            where.append("m.ngnc_domain IN ('installation', 'troubleshoot')")
+            where.append("m.ngnc_domain IN ('installation', 'troubleshoot', 'sat')")
+        elif domain == "sat":
+            where.append(
+                "(m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat' OR m.chat_jid = '120363047149123050@g.us' OR LOWER(m.chat_title) LIKE '%sat%')"
+            )
+            where.append("m.ngnc_domain IN ('installation', 'troubleshoot', 'sat')")
         elif domain in ("installation", "troubleshoot", "general"):
             where.append("m.ngnc_domain = ?")
             params.append(domain)
@@ -3139,18 +3145,20 @@ def db_get_wa_stats():
         row = conn.execute(
             """SELECT
                    COUNT(*) AS total_all,
-                   SUM(CASE WHEN created_at LIKE ? AND ngnc_domain IN ('installation','troubleshoot') THEN 1 ELSE 0 END) AS today_relevant,
-                   SUM(CASE WHEN created_at LIKE ? AND ngnc_domain = 'installation' THEN 1 ELSE 0 END) AS today_installation,
-                   SUM(CASE WHEN created_at LIKE ? AND ngnc_domain = 'troubleshoot' THEN 1 ELSE 0 END) AS today_troubleshoot,
-                   SUM(CASE WHEN ngnc_domain IN ('installation','troubleshoot') AND (linked_task_id IS NULL OR linked_task_id = '') AND is_resolution = 0 THEN 1 ELSE 0 END) AS unlinked_actionable
-               FROM wa_messages
-               WHERE ngnc_domain != 'ignored'""",
-            (f"{today_prefix}%", f"{today_prefix}%", f"{today_prefix}%"),
+                   SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain IN ('installation','troubleshoot','sat') THEN 1 ELSE 0 END) AS today_relevant,
+                   SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain = 'installation' THEN 1 ELSE 0 END) AS today_installation,
+                   SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain = 'troubleshoot' THEN 1 ELSE 0 END) AS today_troubleshoot,
+                   SUM(CASE WHEN m.created_at LIKE ? AND (m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat' OR m.chat_jid = '120363047149123050@g.us' OR LOWER(m.chat_title) LIKE '%sat%') AND m.ngnc_domain IN ('installation','troubleshoot','sat') THEN 1 ELSE 0 END) AS today_sat,
+                   SUM(CASE WHEN m.ngnc_domain IN ('installation','troubleshoot','sat') AND (m.linked_task_id IS NULL OR m.linked_task_id = '') AND m.is_resolution = 0 THEN 1 ELSE 0 END) AS unlinked_actionable
+               FROM wa_messages m
+               LEFT JOIN wa_groups g ON g.jid = m.chat_jid
+               WHERE m.ngnc_domain != 'ignored'""",
+            (f"{today_prefix}%", f"{today_prefix}%", f"{today_prefix}%", f"{today_prefix}%"),
         ).fetchone()
         g_row = conn.execute(
             """SELECT
                    COUNT(*) AS total_groups,
-                   SUM(CASE WHEN group_tag IN ('installation','troubleshoot','both') THEN 1 ELSE 0 END) AS tagged_groups
+                   SUM(CASE WHEN group_tag IN ('installation','troubleshoot','both','sat') THEN 1 ELSE 0 END) AS tagged_groups
                FROM wa_groups"""
         ).fetchone()
         s_row = conn.execute(
@@ -3165,6 +3173,7 @@ def db_get_wa_stats():
             "today_relevant": int(row["today_relevant"] or 0),
             "today_installation": int(row["today_installation"] or 0),
             "today_troubleshoot": int(row["today_troubleshoot"] or 0),
+            "today_sat": int(row["today_sat"] or 0),
             "unlinked_actionable": int(row["unlinked_actionable"] or 0),
             "total_groups": int(g_row["total_groups"] or 0),
             "tagged_groups": int(g_row["tagged_groups"] or 0),

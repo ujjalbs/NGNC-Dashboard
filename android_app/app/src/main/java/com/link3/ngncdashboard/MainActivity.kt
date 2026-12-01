@@ -973,7 +973,7 @@ fun WhatsAppOpsTab(
                     ) {
                         Text("WA Bridge: ${feed?.bridgeStatus ?: "checking"}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = SkyBlue)
                         Text(
-                            "Inst: ${feed?.todayInstallation ?: 0} · T-Shoot: ${feed?.todayTroubleshoot ?: 0}",
+                            "Inst: ${feed?.todayInstallation ?: 0} · TS: ${feed?.todayTroubleshoot ?: 0} · SAT: ${feed?.todaySat ?: 0}",
                             fontSize = 12.sp,
                             color = Emerald,
                             fontWeight = FontWeight.Bold
@@ -981,7 +981,7 @@ fun WhatsAppOpsTab(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("relevant" to "All Relevant", "installation" to "Install", "troubleshoot" to "T-Shoot").forEach { (key, label) ->
+                        listOf("relevant" to "All", "installation" to "Install", "troubleshoot" to "T-Shoot", "sat" to "SAT").forEach { (key, label) ->
                             val active = selectedDomain == key
                             OutlinedButton(
                                 onClick = { onSelectDomain(key) },
@@ -1015,6 +1015,7 @@ fun WhatsAppOpsTab(
                 val accent = when (m.ngncDomain) {
                     "installation" -> SkyBlue
                     "troubleshoot" -> OrangeBreak
+                    "sat" -> Color(0xFFC084FC)
                     else -> Color(0xFF64748B)
                 }
                 Card(

@@ -188,6 +188,7 @@
       <button id="menuAllOps" class="chip active" onclick="switchTopMenu('relevant')">All WA Ops</button>
       <button id="menuInstallOnly" class="chip" onclick="switchTopMenu('installation')">Installation Only</button>
       <button id="menuTshootOnly" class="chip" style="border-color:rgba(249,115,22,0.45);color:#fb923c;" onclick="switchTopMenu('troubleshoot')">Troubleshoot Only</button>
+      <button id="menuSatOnly" class="chip" style="border-color:rgba(168,85,247,0.45);color:#c084fc;" onclick="switchTopMenu('sat')">SAT Only</button>
       <span id="connPill" class="status-pill offline"><span class="dot"></span><span id="connText">Checking...</span></span>
       <button id="btnQrModal" class="btn-green">Connect / QR</button>
       <button id="btnGroupsModal" class="btn-primary">WhatsApp Groups (<span id="grpCount">0</span>)</button>
@@ -205,17 +206,19 @@
     <div id="toastBar" class="banner-err hidden" style="background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.4);color:#6ee7b7;"></div>
 
     <section class="kpi-grid">
-      <div class="kpi"><div class="kpi-lbl">Today Relevant</div><div class="kpi-val" id="kpiRelevant" style="color:#38bdf8;">0</div></div>
-      <div class="kpi"><div class="kpi-lbl">Installation</div><div class="kpi-val" id="kpiInstall" style="color:#34d399;">0</div></div>
-      <div class="kpi"><div class="kpi-lbl">Troubleshoot</div><div class="kpi-val" id="kpiTshoot" style="color:#fb923c;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('relevant')"><div class="kpi-lbl">Today Relevant</div><div class="kpi-val" id="kpiRelevant" style="color:#38bdf8;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('installation')"><div class="kpi-lbl">Installation</div><div class="kpi-val" id="kpiInstall" style="color:#34d399;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('troubleshoot')"><div class="kpi-lbl">Troubleshoot</div><div class="kpi-val" id="kpiTshoot" style="color:#fb923c;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="switchTopMenu('sat')"><div class="kpi-lbl">SAT</div><div class="kpi-val" id="kpiSat" style="color:#c084fc;">0</div></div>
       <div class="kpi"><div class="kpi-lbl">Needs Task Link</div><div class="kpi-val" id="kpiUnlinked" style="color:#f87171;">0</div></div>
-      <div class="kpi"><div class="kpi-lbl">Tagged Groups</div><div class="kpi-val" id="kpiGroups" style="color:#c084fc;">0</div></div>
+      <div class="kpi" style="cursor:pointer;" onclick="document.getElementById('btnGroupsModal').click()"><div class="kpi-lbl">Tagged Groups</div><div class="kpi-val" id="kpiGroups" style="color:#c084fc;">0</div></div>
     </section>
 
     <section class="toolbar">
       <button class="chip active" data-domain="relevant">Installation &amp; T-Shoot</button>
       <button class="chip" data-domain="installation">Installation Only</button>
       <button class="chip" data-domain="troubleshoot">Troubleshoot Only</button>
+      <button class="chip" data-domain="sat">SAT Only</button>
       <button class="chip" data-domain="all">All Messages</button>
 
       <select id="groupFilter" style="max-width:230px;">
@@ -302,6 +305,7 @@
           <option value="both">Installation &amp; Troubleshoot</option>
           <option value="installation">Installation Only</option>
           <option value="troubleshoot">Troubleshoot Only</option>
+          <option value="sat">SAT Only</option>
           <option value="unassigned">Auto-Detect Keywords</option>
         </select>
         <button id="btnAddGroup" class="btn-primary">Add</button>
@@ -315,6 +319,7 @@
           <option value="both">Installation &amp; Troubleshoot</option>
           <option value="installation">Installation Only</option>
           <option value="troubleshoot">Troubleshoot Only</option>
+          <option value="sat">SAT Only</option>
           <option value="unassigned">Auto-Detect Keywords</option>
           <option value="ignored">Ignored</option>
         </select>
@@ -445,6 +450,7 @@
         document.getElementById('kpiRelevant').textContent = st.today_relevant ?? 0;
         document.getElementById('kpiInstall').textContent = st.today_installation ?? 0;
         document.getElementById('kpiTshoot').textContent = st.today_troubleshoot ?? 0;
+        document.getElementById('kpiSat').textContent = st.today_sat ?? 0;
         document.getElementById('kpiUnlinked').textContent = st.unlinked_actionable ?? 0;
         document.getElementById('kpiGroups').textContent = `${st.tagged_groups ?? 0}/${st.total_groups ?? 0}`;
         document.getElementById('grpCount').textContent = st.total_groups ?? 0;
@@ -493,7 +499,11 @@
         const isInst = m.ngnc_domain === 'installation';
         const domBadge = isInst
           ? `<span class="tag tag-inst">INSTALLATION</span>`
-          : (m.ngnc_domain === 'troubleshoot' ? `<span class="tag tag-ts">TROUBLESHOOT</span>` : `<span class="tag tag-cat">GENERAL</span>`);
+          : (m.ngnc_domain === 'troubleshoot'
+              ? `<span class="tag tag-ts">TROUBLESHOOT</span>`
+              : (m.ngnc_domain === 'sat'
+                  ? `<span class="tag tag-task">SAT</span>`
+                  : `<span class="tag tag-cat">GENERAL</span>`));
         const idsHtml = (m.extracted_ids || []).map((id) => `<span class="tag tag-id">ID: ${esc(id)}</span>`).join(' ');
         const meta = m.extracted_meta || {};
         const metaHtml = [
@@ -582,7 +592,7 @@
           if (!hay.includes(q)) return false;
         }
         if (tagF === 'ngnc_tagged') {
-          return ['both', 'installation', 'troubleshoot'].includes(g.group_tag);
+          return ['both', 'installation', 'troubleshoot', 'sat'].includes(g.group_tag);
         }
         if (tagF !== 'all' && g.group_tag !== tagF) return false;
         return true;
@@ -602,6 +612,7 @@
               <option value="both" ${g.group_tag === 'both' ? 'selected' : ''}>Installation &amp; Troubleshoot</option>
               <option value="installation" ${g.group_tag === 'installation' ? 'selected' : ''}>Installation Only</option>
               <option value="troubleshoot" ${g.group_tag === 'troubleshoot' ? 'selected' : ''}>Troubleshoot Only</option>
+              <option value="sat" ${g.group_tag === 'sat' ? 'selected' : ''}>SAT Only</option>
               <option value="unassigned" ${g.group_tag === 'unassigned' ? 'selected' : ''}>Auto-Detect Keywords</option>
               <option value="ignored" ${g.group_tag === 'ignored' ? 'selected' : ''}>Ignore Group</option>
             </select>
@@ -814,7 +825,7 @@
     }
 
     function switchTopMenu(domainKey, updateUrl = true) {
-      const valid = ['relevant', 'installation', 'troubleshoot', 'all'].includes(domainKey) ? domainKey : 'relevant';
+      const valid = ['relevant', 'installation', 'troubleshoot', 'sat', 'all'].includes(domainKey) ? domainKey : 'relevant';
       state.domain = valid;
       document.querySelectorAll('.chip[data-domain]').forEach((b) => {
         b.classList.toggle('active', b.dataset.domain === valid);
@@ -822,12 +833,16 @@
       const mAll = document.getElementById('menuAllOps');
       const mInst = document.getElementById('menuInstallOnly');
       const mTs = document.getElementById('menuTshootOnly');
-      if (mAll && mInst && mTs) {
+      const mSat = document.getElementById('menuSatOnly');
+      if (mAll && mInst && mTs && mSat) {
         mAll.classList.toggle('active', valid === 'relevant' || valid === 'all');
         mInst.classList.toggle('active', valid === 'installation');
         mTs.classList.toggle('active', valid === 'troubleshoot');
+        mSat.classList.toggle('active', valid === 'sat');
         mTs.style.background = valid === 'troubleshoot' ? '#ea580c' : '';
         mTs.style.color = valid === 'troubleshoot' ? '#fff' : '#fb923c';
+        mSat.style.background = valid === 'sat' ? '#9333ea' : '';
+        mSat.style.color = valid === 'sat' ? '#fff' : '#c084fc';
       }
       const titleEl = document.getElementById('waPageTitle');
       const subEl = document.getElementById('waPageSub');
@@ -842,6 +857,11 @@
         subEl.textContent = 'Dedicated NGNC Installation Live Inbox (New Link, Shifting, OLT Config)';
         badgeEl.textContent = 'IN';
         badgeEl.style.background = 'linear-gradient(135deg, #38bdf8, #0284c7)';
+      } else if (valid === 'sat') {
+        titleEl.textContent = 'NGNC WhatsApp — SAT Only';
+        subEl.textContent = 'Dedicated SAT & NGNC Operations Live Inbox';
+        badgeEl.textContent = 'SAT';
+        badgeEl.style.background = 'linear-gradient(135deg, #a855f7, #7e22ce)';
       } else {
         titleEl.textContent = 'NGNC WhatsApp Operations';
         subEl.textContent = 'Installation & Troubleshoot Live Inbox (Baileys + NGNC Classifier)';
@@ -852,7 +872,8 @@
         const u = new URL(window.location.href);
         if (valid === 'relevant') u.searchParams.delete('domain');
         else u.searchParams.set('domain', valid);
-        window.history.replaceState({}, '', u.pathname === '/whatsapp/troubleshoot' ? `/whatsapp/${u.search}` : u.toString());
+        const resetPath = u.pathname === '/whatsapp/troubleshoot' || u.pathname === '/whatsapp/installation' || u.pathname === '/whatsapp/sat';
+        window.history.replaceState({}, '', resetPath ? `/whatsapp/${u.search}` : u.toString());
       }
       loadMessages();
     }
@@ -1208,7 +1229,9 @@
       const pDomain = new URLSearchParams(window.location.search).get('domain');
       const pathInit = window.location.pathname.endsWith('/troubleshoot')
         ? 'troubleshoot'
-        : (window.location.pathname.endsWith('/installation') ? 'installation' : '');
+        : (window.location.pathname.endsWith('/installation')
+            ? 'installation'
+            : (window.location.pathname.endsWith('/sat') ? 'sat' : ''));
       const initDomain = pDomain || pathInit || 'relevant';
       if (initDomain !== 'relevant') {
         switchTopMenu(initDomain, false);

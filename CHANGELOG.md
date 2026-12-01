@@ -3,6 +3,10 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.10.6] - 2026-12-01
+### Added
+- **SAT KPI Card & `SAT Only` Menu**: Added `today_sat` stat in `db_get_wa_stats()`, `sat` domain/group-tag filtering across `whatsapp_classifier.py`, `database.py`, and `app.py` (`/whatsapp/sat`), clickable **SAT** KPI card & top menu/toolbar chip in `static/whatsapp/index.html`, header **SAT Only** button in `static/index.html`, Desktop `SAT` chip + counter (`ngnc_desktop.py`), and Android `SAT` tab chip (`ApiClient.kt`, `MainActivity.kt`, `versionCode = 11006`).
+
 ## [1.10.5] - 2026-12-01
 ### Changed & Added
 - **Strict 3-Group NGNC Whitelist (`database.py`, `app.py`)**: Pruned all unrelated WhatsApp groups so only `SAT & NGNC`, `NGNC(B2B,Infra)Installation`, and `NGNC(B2B,Infra)Troubleshooting` remain (`3 of 3 groups`), stopped Baileys sync/ingest from auto-adding the other 172 groups, and added `POST /api/whatsapp/groups/prune` + **Keep Only Tagged** UI action.

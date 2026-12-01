@@ -2,6 +2,22 @@
 
 ---
 
+## v1.10.6 (2026-12-01) — Dedicated SAT KPI Counter & SAT Only Menu Across All Platforms
+
+### Additions
+- **Dedicated `SAT` KPI Card & Count ([database.py](file:///D:/AI-Projects/NGNC-Dashboard/database.py), [static/whatsapp/index.html](file:///D:/AI-Projects/NGNC-Dashboard/static/whatsapp/index.html))**:
+  - Added `today_sat` counter inside `db_get_wa_stats()` counting today's relevant messages from `SAT & NGNC` (`120363047149123050@g.us`) and `sat`-tagged groups/domains, displayed live in the new **`SAT`** KPI card right alongside **Installation** & **Troubleshoot** (clicking any of `Today Relevant`, `Installation`, `Troubleshoot`, or `SAT` jumps straight to that view).
+  - Added `sat` (`SAT Only`) classification support in `whatsapp_classifier.py`, `db_get_wa_messages(domain="sat")`, and the WhatsApp Groups tag dropdowns.
+- **Dedicated `SAT Only` Navigation Menu**:
+  - **Main Dashboard (`static/index.html`, `static/script.js`)**: Added purple **SAT Only** button beside **Troubleshoot Only**.
+  - **WhatsApp Ops (`/whatsapp/`, `/whatsapp/sat`)**: Added **SAT Only** top menu tab and toolbar filter chip.
+  - **Desktop & Android Parity (`ngnc_desktop.py`, `ApiClient.kt`, `MainActivity.kt`)**: Added **SAT** filter chip, `SAT` header counter, and `SAT Only` Full Web nav button (`versionCode = 11006`).
+- **Versioned Artifacts (`v1.10.6`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.6.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.6.apk`
+
+---
+
 ## v1.10.5 (2026-12-01) — Strict 3-Group NGNC Filter & Dedicated Troubleshoot Only Menu
 
 ### Improvements

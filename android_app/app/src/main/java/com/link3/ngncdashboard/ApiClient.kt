@@ -112,6 +112,7 @@ data class WaFeedSnapshot(
     val bridgeStatus: String,
     val todayInstallation: Int,
     val todayTroubleshoot: Int,
+    val todaySat: Int,
     val unlinkedCount: Int,
     val messages: List<WaMessageItem>
 )
@@ -517,6 +518,7 @@ class ApiClient(context: Context, initialBaseUrl: String) {
                 bridgeStatus = bStatus,
                 todayInstallation = st.optInt("today_installation", 0),
                 todayTroubleshoot = st.optInt("today_troubleshoot", 0),
+                todaySat = st.optInt("today_sat", 0),
                 unlinkedCount = st.optInt("unlinked_actionable", 0),
                 messages = items
             )

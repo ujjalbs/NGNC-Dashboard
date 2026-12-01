@@ -1139,6 +1139,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // Open Dedicated SAT Only WhatsApp Menu
+    const btnOpenWaSat = document.getElementById('btnOpenWaSat');
+    if (btnOpenWaSat) {
+        btnOpenWaSat.addEventListener('click', () => {
+            window.open('/whatsapp/?domain=sat', '_blank');
+        });
+    }
+
     // Open Roster Modal
     btnViewRoster.addEventListener('click', () => {
         if (rosterModal) {

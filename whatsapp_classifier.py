@@ -254,6 +254,18 @@ def classify_whatsapp_message(text, group_tag="unassigned", direction="in"):
 
     # Determine domain: explicit troubleshoot beats installation when fault words exist,
     # unless group is explicitly installation-only and message has no severe fault keywords.
+    if group_tag == "sat":
+        cat = (ts_matches[0] if ts_matches else (inst_matches[0] if inst_matches else ("resolution" if resolved else "installation")))
+        if not NOISE_GREETINGS.match(norm) or ts_matches or inst_matches or resolved or ids or meta:
+            return {
+                "ngnc_domain": "sat",
+                "category": cat,
+                "category_label": ISSUE_LABELS.get(cat, "SAT & NGNC"),
+                "is_resolution": resolved,
+                "extracted_ids": ids,
+                "meta": meta,
+            }
+
     if ts_matches and not (inst_matches and ts_matches == ["network_equipment"] and group_tag == "installation"):
         cat = ts_matches[0]
         return {
