@@ -3,6 +3,10 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.11.2] - 2026-12-01
+### Added
+- **In-App Upgrade Notifier & 1-Click Self-Updater (`app.py`, `deploy.py`, `desktop_app/ngnc_desktop.py`, `android_app/`)**: Added `GET /api/app/version`, `GET /api/app/download/<desktop|android>`, and `deploy.py` `app_releases/` sync; Windows Desktop EXE & Android APK now automatically detect newer server versions on login/startup and every 5 minutes, show an upgrade banner & modal with release notes + download progress, and launch the downloaded vX.Y.Z binary directly.
+
 ## [1.11.1] - 2026-12-01
 ### Fixed
 - **WhatsApp `@lid` Staff Matching & Auto-Learning (`whatsapp-bridge/server.js`, `database.py`)**: Extracted participant `lid <-> phoneNumber` pairs in `refreshGroupDirectory()`, added `wa_staff.wa_lid` column with automatic `@lid` persistence on normalized staff name match (`"Md Rana Mridha"`, `"Momin"` -> `wa_staff`), added `service up` solve phrase recognition, and ran `backfill_staff_ack_tracking_v2`.

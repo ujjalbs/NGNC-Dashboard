@@ -81,6 +81,54 @@ def sftp_upload_dir(sftp, local_dir, remote_dir, uploaded_files=None):
                 print(f"--> Skipping {entry} (no changes detected)")
     return uploaded_files
 
+def sync_latest_release_binaries(sftp, remote_dir):
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    builds_dir = os.path.join(base_dir, 'builds')
+    ver_path = os.path.join(base_dir, 'VERSION')
+    ver = open(ver_path, 'r', encoding='utf-8').read().strip().lstrip('v') if os.path.exists(ver_path) else ''
+    remote_rel_dir = remote_dir + '/app_releases'
+    sftp_mkdir_safe(sftp, remote_rel_dir)
+
+    targets = []
+    if ver:
+        for fname in (f"NGNC-Dashboard-Desktop-v{ver}.exe", f"NGNC-Dashboard-Android-v{ver}.apk"):
+            lp = os.path.join(builds_dir, fname)
+            if os.path.isfile(lp):
+                targets.append((fname, lp))
+
+    if not targets:
+        print("--> No version-matched Desktop/Android binaries found in builds/ yet (skipping app_releases upload)")
+        return
+
+    keep_names = {f for f, _ in targets}
+    try:
+        for existing in sftp.listdir(remote_rel_dir):
+            if existing not in keep_names:
+                try:
+                    sftp.remove(remote_rel_dir + '/' + existing)
+                    print(f"--> Removed old remote installer: app_releases/{existing}")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    for fname, lp in targets:
+        rp = remote_rel_dir + '/' + fname
+        lstat = os.stat(lp)
+        need_up = True
+        try:
+            rstat = sftp.stat(rp)
+            if rstat.st_size == lstat.st_size:
+                need_up = False
+        except IOError:
+            pass
+        if need_up:
+            print(f"--> Uploading latest installer builds/{fname} -> {rp}")
+            sftp.put(lp, rp)
+        else:
+            print(f"--> Skipping app_releases/{fname} (already up to date)")
+
+
 def main():
     host = '203.76.96.218'
     port = 30222
@@ -109,6 +157,7 @@ def main():
         print("Starting file upload via SFTP...")
         sftp = ssh.open_sftp()
         uploaded_files = sftp_upload_dir(sftp, '.', remote_dir)
+        sync_latest_release_binaries(sftp, remote_dir)
         sftp.close()
         print("File upload completed!")
 

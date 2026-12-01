@@ -190,7 +190,7 @@ def _api_auth_guard():
         return None
     if request.method == "OPTIONS":
         return None
-    if request.path in ("/api/auth/login", "/api/auth/logout", "/api/task-presets"):
+    if request.path in ("/api/auth/login", "/api/auth/logout", "/api/task-presets", "/api/app/version") or request.path.startswith("/api/app/download/"):
         return None
     if request.path.startswith("/api/whatsapp/internal/"):
         hdr = request.headers.get("X-WA-Bridge-Secret", "")
@@ -3532,6 +3532,125 @@ def wa_create_task_from_message(msg_id):
     database.db_insert_task(new_task)
     database.db_link_wa_message_task(msg_id, task_id)
     return jsonify({"ok": True, "task": new_task, "message_id": msg_id}), 201
+
+
+def _parse_semver_tuple(ver_str):
+    import re as _re
+    parts = [int(x) for x in _re.findall(r"\d+", str(ver_str or ""))[:3]]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _find_latest_release_binary(prefix, ext):
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = []
+    for folder_name in ("app_releases", "builds"):
+        folder = os.path.join(base_dir, folder_name)
+        if not os.path.isdir(folder):
+            continue
+        for fname in os.listdir(folder):
+            if fname.startswith(prefix) and fname.endswith(ext):
+                ver_part = fname[len(prefix):-len(ext)].lstrip("v")
+                fpath = os.path.join(folder, fname)
+                if os.path.isfile(fpath):
+                    candidates.append((_parse_semver_tuple(ver_part), ver_part, fname, fpath))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    return candidates[0]
+
+
+def _read_app_release_metadata():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    ver_file = os.path.join(base_dir, "VERSION")
+    latest_ver = "1.0.0"
+    if os.path.exists(ver_file):
+        try:
+            raw = open(ver_file, "r", encoding="utf-8").read().strip().lstrip("v")
+            if raw:
+                latest_ver = raw
+        except Exception:
+            pass
+
+    sv = _parse_semver_tuple(latest_ver)
+    version_code = sv[0] * 10000 + sv[1] * 100 + sv[2]
+
+    rel_title = f"v{latest_ver}"
+    rel_notes = ""
+    rel_file = os.path.join(base_dir, "RELEASE_NOTES.md")
+    if os.path.exists(rel_file):
+        try:
+            lines = open(rel_file, "r", encoding="utf-8").read().splitlines()
+            capturing = False
+            notes_lines = []
+            for ln in lines:
+                s = ln.strip()
+                if s.startswith("## "):
+                    if capturing:
+                        break
+                    capturing = True
+                    rel_title = s[3:].strip()
+                    continue
+                if capturing:
+                    if s == "---":
+                        break
+                    if s:
+                        notes_lines.append(s)
+            rel_notes = "\n".join(notes_lines[:8])[:700]
+        except Exception:
+            pass
+
+    desk = _find_latest_release_binary("NGNC-Dashboard-Desktop-v", ".exe")
+    andb = _find_latest_release_binary("NGNC-Dashboard-Android-v", ".apk")
+
+    return {
+        "ok": True,
+        "latest_version": latest_ver,
+        "latest_tag": f"v{latest_ver}",
+        "version_code": version_code,
+        "release_title": rel_title,
+        "release_notes": rel_notes,
+        "desktop_available": bool(desk),
+        "desktop_version": desk[1] if desk else latest_ver,
+        "desktop_filename": desk[2] if desk else f"NGNC-Dashboard-Desktop-v{latest_ver}.exe",
+        "desktop_size": os.path.getsize(desk[3]) if desk else 0,
+        "desktop_path": desk[3] if desk else "",
+        "desktop_download_url": "/api/app/download/desktop",
+        "android_available": bool(andb),
+        "android_version": andb[1] if andb else latest_ver,
+        "android_filename": andb[2] if andb else f"NGNC-Dashboard-Android-v{latest_ver}.apk",
+        "android_size": os.path.getsize(andb[3]) if andb else 0,
+        "android_path": andb[3] if andb else "",
+        "android_download_url": "/api/app/download/android",
+        "github_releases_url": "https://github.com/ujjalbs/NGNC-Dashboard/releases",
+    }
+
+
+@app.route("/api/app/version", methods=["GET"])
+def api_app_version():
+    meta = _read_app_release_metadata()
+    meta.pop("desktop_path", None)
+    meta.pop("android_path", None)
+    return jsonify(meta)
+
+
+@app.route("/api/app/download/<platform_name>", methods=["GET"])
+def api_app_download(platform_name):
+    plat = str(platform_name or "").strip().lower()
+    meta = _read_app_release_metadata()
+    if plat == "desktop":
+        fpath = meta.get("desktop_path") or ""
+        fname = meta.get("desktop_filename") or "NGNC-Dashboard-Desktop.exe"
+    elif plat == "android":
+        fpath = meta.get("android_path") or ""
+        fname = meta.get("android_filename") or "NGNC-Dashboard-Android.apk"
+    else:
+        return jsonify({"ok": False, "message": "Unknown platform. Use desktop or android."}), 400
+
+    if not fpath or not os.path.exists(fpath):
+        return jsonify({"ok": False, "message": f"Installer for {plat} not uploaded yet."}), 404
+    return send_file(fpath, as_attachment=True, download_name=fname)
 
 
 if __name__ == "__main__":

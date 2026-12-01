@@ -2,6 +2,24 @@
 
 ---
 
+## v1.11.2 (2026-12-01) — In-App Upgrade Notifier & 1-Click Self-Updater (Windows EXE & Android APK)
+
+### Added
+- **Server Version & Installer Distribution API ([app.py](file:///D:/AI-Projects/NGNC-Dashboard/app.py), [deploy.py](file:///D:/AI-Projects/NGNC-Dashboard/deploy.py))**:
+  - Added public `GET /api/app/version` returning `latest_version`, `version_code`, `release_title`, `release_notes`, and availability/sizes for Windows Desktop & Android installers.
+  - Added `GET /api/app/download/desktop` and `GET /api/app/download/android` serving the latest binaries from `/app_releases` (fallback `/builds`), and updated `deploy.py` (`sync_latest_release_binaries`) to upload the active `VERSION` EXE & APK and prune stale server copies automatically.
+- **Windows Desktop EXE Update Notifier & Self-Launcher ([desktop_app/ngnc_desktop.py](file:///D:/AI-Projects/NGNC-Dashboard/desktop_app/ngnc_desktop.py))**:
+  - Checks `/api/app/version` on login screen, right after sign-in, and every 5 minutes during polling.
+  - Displays a header **`Upgrade vX.Y.Z`** pill button + login banner and pops up an upgrade dialog with release notes, live download progress bar over pinned HTTPS, and 1-click **"Download & Upgrade Now"** that saves `NGNC-Dashboard-Desktop-vX.Y.Z.exe`, launches the new EXE, and exits the old version cleanly.
+- **Android APK Update Notifier & In-App Installer ([ApiClient.kt](file:///D:/AI-Projects/NGNC-Dashboard/android_app/app/src/main/java/com/link3/ngncdashboard/ApiClient.kt), [MainActivity.kt](file:///D:/AI-Projects/NGNC-Dashboard/android_app/app/src/main/java/com/link3/ngncdashboard/MainActivity.kt), [AndroidManifest.xml](file:///D:/AI-Projects/NGNC-Dashboard/android_app/app/src/main/AndroidManifest.xml))**:
+  - Checks `/api/app/version` on login screen, launch, and every 5 minutes, showing a tappable **`New Version vX.Y.Z Ready`** banner + `AppUpdateDialog` with release notes and live progress bar.
+  - Downloads the latest APK over OkHttp pinned TLS into `cacheDir/updates/` and launches Android Package Installer via `FileProvider` (`REQUEST_INSTALL_PACKAGES`).
+- **Versioned Artifacts (`v1.11.2`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.11.2.exe`
+  - `builds/NGNC-Dashboard-Android-v1.11.2.apk`
+
+---
+
 ## v1.11.1 (2026-12-01) — WhatsApp `@lid` Staff Identity Learning & Normalized Staff Matching
 
 ### Fixes & Improvements

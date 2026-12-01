@@ -124,6 +124,18 @@ data class WaFeedSnapshot(
     val messages: List<WaMessageItem>
 )
 
+data class AppVersionInfo(
+    val latestVersion: String,
+    val versionCode: Int,
+    val releaseTitle: String,
+    val releaseNotes: String,
+    val androidAvailable: Boolean,
+    val androidFilename: String,
+    val androidSize: Long,
+    val androidDownloadUrl: String,
+    val githubReleasesUrl: String
+)
+
 class UnauthorizedException(message: String) : RuntimeException(message)
 
 class ApiClient(context: Context, initialBaseUrl: String) {
@@ -549,6 +561,69 @@ class ApiClient(context: Context, initialBaseUrl: String) {
             if (!r.isSuccessful) throw RuntimeException(j.optString("message", "Failed (${r.code})"))
             "Marked WA #$msgId as ${status.uppercase()}"
         }
+    }
+
+    suspend fun getAppVersion(): AppVersionInfo = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/app/version")).get().build()
+        client.newCall(req).execute().use { r ->
+            val j = JSONObject(r.body?.string() ?: "{}")
+            if (!r.isSuccessful || !j.optBoolean("ok", false)) {
+                throw RuntimeException(j.optString("message", "Version check failed (${r.code})"))
+            }
+            AppVersionInfo(
+                latestVersion = j.optString("android_version", j.optString("latest_version", "")).removePrefix("v").trim(),
+                versionCode = j.optInt("version_code", 0),
+                releaseTitle = j.optString("release_title", ""),
+                releaseNotes = j.optString("release_notes", ""),
+                androidAvailable = j.optBoolean("android_available", false),
+                androidFilename = j.optString("android_filename", "NGNC-Dashboard-Android.apk"),
+                androidSize = j.optLong("android_size", 0L),
+                androidDownloadUrl = j.optString("android_download_url", "/api/app/download/android"),
+                githubReleasesUrl = j.optString("github_releases_url", "https://github.com/ujjalbs/NGNC-Dashboard/releases")
+            )
+        }
+    }
+
+    suspend fun downloadAndroidUpdateApk(
+        destFile: java.io.File,
+        downloadPath: String = "/api/app/download/android",
+        onProgress: (Int) -> Unit
+    ): java.io.File = withContext(Dispatchers.IO) {
+        val fullUrl = if (downloadPath.startsWith("http")) downloadPath else url(downloadPath)
+        val req = Request.Builder().url(fullUrl).get().build()
+        destFile.parentFile?.mkdirs()
+        val tmpFile = java.io.File(destFile.parentFile, "${destFile.name}.part")
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw RuntimeException("APK download failed (${r.code})")
+            val body = r.body ?: throw RuntimeException("Empty APK response")
+            val total = body.contentLength()
+            var readTotal = 0L
+            var lastPct = -1
+            body.byteStream().use { input ->
+                tmpFile.outputStream().use { output ->
+                    val buf = ByteArray(16384)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        output.write(buf, 0, n)
+                        readTotal += n
+                        if (total > 0) {
+                            val pct = ((readTotal * 100L) / total).toInt().coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                withContext(Dispatchers.Main) { onProgress(pct) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (destFile.exists()) destFile.delete()
+        if (!tmpFile.renameTo(destFile)) {
+            tmpFile.copyTo(destFile, overwrite = true)
+            tmpFile.delete()
+        }
+        destFile
     }
 
     suspend fun createTaskFromWhatsapp(msgId: Int, ownerName: String): String = withContext(Dispatchers.IO) {

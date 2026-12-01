@@ -1,11 +1,14 @@
 package com.link3.ngncdashboard
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,6 +26,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -94,6 +99,7 @@ fun NGNCAppRoot() {
 
     if (session == null) {
         LoginScreen(
+            api = api,
             initialServer = savedServer,
             initialUser = savedUser,
             onLogin = { serverUrl, username, password ->
@@ -118,8 +124,140 @@ fun NGNCAppRoot() {
     }
 }
 
+private fun parseSemverParts(ver: String): List<Int> {
+    val nums = Regex("\\d+").findAll(ver).mapNotNull { it.value.toIntOrNull() }.take(3).toMutableList()
+    while (nums.size < 3) nums.add(0)
+    return nums
+}
+
+private fun isNewerAppVersion(remoteVer: String, localVer: String): Boolean {
+    val r = parseSemverParts(remoteVer)
+    val l = parseSemverParts(localVer)
+    for (i in 0..2) {
+        if (r[i] > l[i]) return true
+        if (r[i] < l[i]) return false
+    }
+    return false
+}
+
+private fun launchApkInstaller(context: Context, apkFile: File) {
+    val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(intent)
+}
+
+@Composable
+fun AppUpdateDialog(
+    api: ApiClient,
+    info: AppVersionInfo,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var downloading by remember { mutableStateOf(false) }
+    var progressPct by remember { mutableIntStateOf(0) }
+    var errorTxt by remember { mutableStateOf<String?>(null) }
+
+    val sizeMb = if (info.androidSize > 0L) String.format(" (%.1f MB)", info.androidSize / (1024.0 * 1024.0)) else ""
+
+    AlertDialog(
+        onDismissRequest = { if (!downloading) onDismiss() },
+        containerColor = CardDark,
+        title = {
+            Text(
+                "Update Available: v${info.latestVersion}",
+                fontWeight = FontWeight.Bold,
+                color = Emerald,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Installed: ${BuildConfig.APP_VERSION}  ->  New: v${info.latestVersion}$sizeMb",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (info.releaseTitle.isNotBlank()) {
+                    Text(info.releaseTitle, color = SkyBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                if (info.releaseNotes.isNotBlank()) {
+                    Text(
+                        info.releaseNotes,
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 12.sp,
+                        maxLines = 8,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (downloading) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { (progressPct.coerceIn(0, 100)) / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Emerald
+                    )
+                    Text("Downloading APK... $progressPct%", color = SkyBlue, fontSize = 12.sp)
+                }
+                if (errorTxt != null) {
+                    Text(errorTxt!!, color = RedBusy, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !downloading,
+                colors = ButtonDefaults.buttonColors(containerColor = Emerald),
+                onClick = {
+                    if (!info.androidAvailable) {
+                        val uri = Uri.parse(info.githubReleasesUrl)
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        onDismiss()
+                        return@Button
+                    }
+                    downloading = true
+                    progressPct = 0
+                    errorTxt = null
+                    scope.launch {
+                        try {
+                            val outFile = File(File(context.cacheDir, "updates"), info.androidFilename)
+                            api.downloadAndroidUpdateApk(outFile, info.androidDownloadUrl) { pct ->
+                                progressPct = pct
+                            }
+                            launchApkInstaller(context, outFile)
+                            downloading = false
+                            onDismiss()
+                        } catch (e: Exception) {
+                            downloading = false
+                            errorTxt = e.message ?: "Update download failed"
+                        }
+                    }
+                }
+            ) {
+                Text(
+                    if (downloading) "Downloading..." else if (info.androidAvailable) "Download & Install" else "Open Releases",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            if (!downloading) {
+                TextButton(onClick = onDismiss) {
+                    Text("Later", color = Color(0xFF94A3B8))
+                }
+            }
+        }
+    )
+}
+
 @Composable
 fun LoginScreen(
+    api: ApiClient,
     initialServer: String,
     initialUser: String,
     onLogin: suspend (String, String, String) -> Unit
@@ -130,6 +268,26 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<AppVersionInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(serverUrl) {
+        delay(350)
+        try {
+            api.baseUrl = serverUrl
+            val info = api.getAppVersion()
+            if (isNewerAppVersion(info.latestVersion, BuildConfig.VERSION_NAME)) {
+                availableUpdate = info
+                showUpdateDialog = true
+            } else {
+                availableUpdate = null
+            }
+        } catch (_: Exception) { }
+    }
+
+    if (showUpdateDialog && availableUpdate != null) {
+        AppUpdateDialog(api = api, info = availableUpdate!!, onDismiss = { showUpdateDialog = false })
+    }
 
     Column(
         modifier = Modifier
@@ -240,6 +398,26 @@ fun LoginScreen(
                         color = Color.White
                     )
                 }
+
+                if (availableUpdate != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF78350F)),
+                        border = BorderStroke(1.dp, OrangeBreak),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showUpdateDialog = true }
+                    ) {
+                        Text(
+                            "New Update v${availableUpdate!!.latestVersion} Available · Tap to Upgrade",
+                            color = Color(0xFFFEF3C7),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -262,6 +440,22 @@ fun MainDashboardScreen(
     var toastMsg by remember { mutableStateOf("Connected to ${api.baseUrl}") }
     var toastIsError by remember { mutableStateOf(false) }
     var localBreakExtraSec by remember { mutableIntStateOf(0) }
+    var availableUpdate by remember { mutableStateOf<AppVersionInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var promptedUpdateVer by remember { mutableStateOf("") }
+
+    suspend fun checkForAppUpdate(autoPrompt: Boolean) {
+        try {
+            val info = api.getAppVersion()
+            if (isNewerAppVersion(info.latestVersion, BuildConfig.VERSION_NAME)) {
+                availableUpdate = info
+                if (autoPrompt && promptedUpdateVer != info.latestVersion) {
+                    promptedUpdateVer = info.latestVersion
+                    showUpdateDialog = true
+                }
+            }
+        } catch (_: Exception) { }
+    }
 
     suspend fun refreshAll() {
         try {
@@ -287,10 +481,20 @@ fun MainDashboardScreen(
 
     LaunchedEffect(session.username) {
         refreshAll()
+        checkForAppUpdate(autoPrompt = true)
+        var ticks = 0
         while (true) {
             delay(10_000)
+            ticks += 1
             refreshAll()
+            if (ticks % 30 == 0) {
+                checkForAppUpdate(autoPrompt = true)
+            }
         }
+    }
+
+    if (showUpdateDialog && availableUpdate != null) {
+        AppUpdateDialog(api = api, info = availableUpdate!!, onDismiss = { showUpdateDialog = false })
     }
 
     LaunchedEffect(activeBreak?.id) {
@@ -327,12 +531,30 @@ fun MainDashboardScreen(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = { scope.launch { refreshAll() } }) {
+                        IconButton(onClick = { scope.launch { refreshAll(); checkForAppUpdate(autoPrompt = false) } }) {
                             Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = SkyBlue)
                         }
                         IconButton(onClick = onLogout) {
                             Icon(Icons.Default.Logout, contentDescription = "Logout", tint = RedBusy)
                         }
+                    }
+                }
+
+                if (availableUpdate != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .background(Color(0xFF92400E), RoundedCornerShape(8.dp))
+                            .clickable { showUpdateDialog = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            "New Version v${availableUpdate!!.latestVersion} Ready (Current ${BuildConfig.APP_VERSION}) · Tap to Upgrade",
+                            color = Color(0xFFFEF3C7),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 

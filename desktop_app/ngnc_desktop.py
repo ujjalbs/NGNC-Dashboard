@@ -33,6 +33,14 @@ def _load_app_version():
     return "1.8.0"
 
 
+def _parse_semver(ver_str):
+    import re as _re
+    parts = [int(x) for x in _re.findall(r"\d+", str(ver_str or ""))[:3]]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
 APP_VERSION = _load_app_version()
 APP_TITLE = f"NGNC Supervisor & Engineer Console v{APP_VERSION}"
 DEFAULT_TUNNEL_URL = "https://127.0.0.1:9443"
@@ -644,6 +652,36 @@ class ApiClient:
             raise RuntimeError(data.get("message") or "Failed to create task from WhatsApp")
         return data
 
+    def get_app_version(self):
+        r = self._request("GET", "/api/app/version", timeout=6)
+        data = self._safe_json(r)
+        if not r.ok or not data.get("ok"):
+            raise RuntimeError(data.get("message") or f"Version check failed ({r.status_code})")
+        return data
+
+    def download_file(self, path, dest_path, progress_cb=None):
+        verify_arg = True
+        if self.base_url.startswith("https://") and self.pinned_cert:
+            if any(h in self.base_url for h in ("203.76.96.218", "127.0.0.1", "10.42.0.11", "10.0.2.2", "localhost")):
+                verify_arg = self.pinned_cert
+        headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        tmp_path = f"{dest_path}.part"
+        with self.session.get(self._url(path), headers=headers, stream=True, verify=verify_arg, timeout=60) as r:
+            if not r.ok:
+                raise RuntimeError(f"Download failed (HTTP {r.status_code})")
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0
+            with open(tmp_path, "wb") as fp:
+                for chunk in r.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    fp.write(chunk)
+                    done += len(chunk)
+                    if progress_cb:
+                        progress_cb(done, total)
+        os.replace(tmp_path, dest_path)
+        return dest_path
+
 
 class NGNCDesktopApp(ctk.CTk):
     def __init__(self):
@@ -677,6 +715,12 @@ class NGNCDesktopApp(ctk.CTk):
         self._autohide_job = None
         self._wv_sync_job = None
         self._tunnel_proc = None
+        self.available_update = None
+        self._notified_update_ver = None
+        self._last_update_check_ts = 0.0
+        self._update_modal = None
+        self.btn_update_pill = None
+        self.login_update_banner = None
 
         self._wv_proc = None
         self._wv_hwnd = 0
@@ -1381,7 +1425,27 @@ class NGNCDesktopApp(ctk.CTk):
             hover_color="#059669",
             command=self._handle_login,
         )
-        self.btn_login.pack(padx=24, pady=(0, 22))
+        self.btn_login.pack(padx=24, pady=(0, 12))
+
+        self.login_update_banner = ctk.CTkButton(
+            card,
+            text="",
+            width=360,
+            height=30,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color="#b45309",
+            hover_color="#d97706",
+            text_color="#ffffff",
+            command=self._show_update_dialog,
+        )
+        ctk.CTkLabel(
+            card,
+            text=f"Installed Version: v{APP_VERSION}",
+            font=ctk.CTkFont(size=10),
+            text_color="#64748b",
+        ).pack(padx=24, pady=(0, 14))
+
+        self.after(900, lambda: self._check_for_updates_async(show_popup=True, use_entry_url=True))
 
     def _set_server_entry(self, url):
         self.server_entry.delete(0, "end")
@@ -1438,6 +1502,7 @@ class NGNCDesktopApp(ctk.CTk):
             self._build_main_ui()
             self._refresh_all()
             self._schedule_loops()
+            self.after(1200, lambda: self._check_for_updates_async(show_popup=True))
 
         def err(msg):
             self.btn_login.configure(state="normal", text="Sign In")
@@ -1475,6 +1540,20 @@ class NGNCDesktopApp(ctk.CTk):
             pady=3,
         )
         self.status_badge.pack(side="left", padx=8)
+
+        self.btn_update_pill = ctk.CTkButton(
+            row1,
+            text="Update",
+            width=84,
+            height=24,
+            font=ctk.CTkFont(size=10, weight="bold"),
+            fg_color="#d97706",
+            hover_color="#b45309",
+            text_color="#ffffff",
+            command=self._show_update_dialog,
+        )
+        if self.available_update:
+            self._apply_update_indicator()
 
         ctk.CTkButton(
             row1,
@@ -2221,7 +2300,162 @@ class NGNCDesktopApp(ctk.CTk):
     def _poll_tick(self):
         if self.current_user:
             self._refresh_all()
+            if (time.monotonic() - self._last_update_check_ts) >= 300:
+                self._check_for_updates_async(show_popup=True)
             self._poll_job = self.after(10000, self._poll_tick)
+
+    def _apply_update_indicator(self):
+        info = self.available_update
+        if not info:
+            return
+        ver = info.get("desktop_version") or info.get("latest_version") or ""
+        if self.btn_update_pill and self.btn_update_pill.winfo_exists():
+            self.btn_update_pill.configure(text=f"Upgrade v{ver}")
+            if not self.btn_update_pill.winfo_ismapped():
+                self.btn_update_pill.pack(side="left", padx=(0, 4))
+        if self.login_update_banner and self.login_update_banner.winfo_exists():
+            self.login_update_banner.configure(text=f"New Update v{ver} Ready — Click to Upgrade")
+            if not self.login_update_banner.winfo_ismapped():
+                self.login_update_banner.pack(padx=24, pady=(0, 10))
+
+    def _check_for_updates_async(self, show_popup=False, use_entry_url=False):
+        self._last_update_check_ts = time.monotonic()
+        if use_entry_url and hasattr(self, "server_entry") and self.server_entry.winfo_exists():
+            candidate = self.server_entry.get().strip()
+            if candidate:
+                self.api.set_base_url(candidate)
+
+        def do():
+            return self.api.get_app_version()
+
+        def ok(info):
+            latest = str(info.get("desktop_version") or info.get("latest_version") or "").strip().lstrip("v")
+            if not latest:
+                return
+            if _parse_semver(latest) > _parse_semver(APP_VERSION):
+                self.available_update = info
+                self._apply_update_indicator()
+                if show_popup and self._notified_update_ver != latest:
+                    self._notified_update_ver = latest
+                    self._show_update_dialog()
+
+        self.run_async(do, ok, lambda _err: None)
+
+    def _show_update_dialog(self):
+        info = self.available_update
+        if not info:
+            return
+        if self._update_modal and self._update_modal.winfo_exists():
+            self._update_modal.lift()
+            self._update_modal.focus_force()
+            return
+
+        latest = str(info.get("desktop_version") or info.get("latest_version") or "").strip().lstrip("v")
+        title_txt = str(info.get("release_title") or f"v{latest}")
+        notes_txt = str(info.get("release_notes") or "Performance improvements and bug fixes.").strip()
+        avail = bool(info.get("desktop_available"))
+        fname = str(info.get("desktop_filename") or f"NGNC-Dashboard-Desktop-v{latest}.exe")
+        sz_mb = (int(info.get("desktop_size") or 0) / (1024 * 1024)) if info.get("desktop_size") else 0.0
+
+        win = ctk.CTkToplevel(self)
+        self._update_modal = win
+        win.title(f"Update Available — v{latest}")
+        win.geometry("450x370")
+        win.attributes("-topmost", True)
+        win.configure(fg_color="#0f172a")
+        win.grab_set()
+
+        ctk.CTkLabel(
+            win,
+            text=f"New Version Ready: v{latest}",
+            font=ctk.CTkFont(size=17, weight="bold"),
+            text_color="#34d399",
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+
+        ctk.CTkLabel(
+            win,
+            text=f"Installed: v{APP_VERSION}   ->   Latest: v{latest}" + (f"   ({sz_mb:.1f} MB)" if sz_mb > 0 else ""),
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#cbd5e1",
+        ).pack(anchor="w", padx=18, pady=(0, 8))
+
+        box = ctk.CTkTextbox(win, height=160, fg_color="#1e293b", text_color="#e2e8f0", border_width=1, border_color="#334155")
+        box.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        box.insert("1.0", f"{title_txt}\n\n{notes_txt}")
+        box.configure(state="disabled")
+
+        status_lbl = ctk.CTkLabel(win, text="", font=ctk.CTkFont(size=11), text_color="#38bdf8")
+        status_lbl.pack(anchor="w", padx=18, pady=(0, 4))
+
+        pbar = ctk.CTkProgressBar(win)
+        pbar.set(0)
+
+        btn_row = ctk.CTkFrame(win, fg_color="transparent")
+        btn_row.pack(fill="x", padx=18, pady=(4, 14))
+
+        def start_download():
+            if not avail:
+                import webbrowser
+                webbrowser.open(str(info.get("github_releases_url") or self.api.base_url))
+                return
+            btn_dl.configure(state="disabled", text="Downloading...")
+            pbar.pack(fill="x", padx=18, pady=(0, 8), before=btn_row)
+            target_dir = get_app_dir() if getattr(sys, "frozen", False) else os.path.join(os.path.expanduser("~"), "Downloads")
+            try:
+                test_probe = os.path.join(target_dir, ".write_probe")
+                open(test_probe, "wb").close()
+                os.remove(test_probe)
+            except Exception:
+                target_dir = os.path.join(os.path.expanduser("~"), "Downloads")
+            os.makedirs(target_dir, exist_ok=True)
+            dest_exe = os.path.join(target_dir, fname)
+
+            def do_dl():
+                def on_prog(done, total):
+                    pct = (done / total) if total > 0 else 0.25
+                    self.after(0, lambda d=done, t=total, p=pct: (
+                        pbar.set(min(1.0, p)),
+                        status_lbl.configure(text=f"Downloading {d/(1024*1024):.1f} MB" + (f" / {t/(1024*1024):.1f} MB" if t > 0 else "")),
+                    ))
+                return self.api.download_file(info.get("desktop_download_url") or "/api/app/download/desktop", dest_exe, progress_cb=on_prog)
+
+            def on_done(saved_path):
+                pbar.set(1.0)
+                status_lbl.configure(text=f"Saved to {saved_path}. Launching v{latest}...", text_color="#34d399")
+                btn_dl.configure(state="normal", text="Launch New Version")
+                self.after(600, lambda: _launch_and_exit(saved_path))
+
+            def on_err(msg):
+                status_lbl.configure(text=f"Download error: {msg}", text_color="#f87171")
+                btn_dl.configure(state="normal", text="Retry Download")
+
+            self.run_async(do_dl, on_done, on_err)
+
+        def _launch_and_exit(exe_path):
+            try:
+                subprocess.Popen([exe_path], cwd=os.path.dirname(exe_path))
+                self.after(400, self._on_close)
+            except Exception as exc:
+                status_lbl.configure(text=f"Saved at {exe_path} (open manually: {exc})", text_color="#fbbf24")
+
+        btn_dl = ctk.CTkButton(
+            btn_row,
+            text="Download & Upgrade Now" if avail else "Open Releases Page",
+            fg_color="#10b981",
+            hover_color="#059669",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=start_download,
+        )
+        btn_dl.pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        ctk.CTkButton(
+            btn_row,
+            text="Later",
+            width=84,
+            fg_color="#334155",
+            hover_color="#475569",
+            command=win.destroy,
+        ).pack(side="right")
 
     def _timer_tick(self):
         if self.current_user:
