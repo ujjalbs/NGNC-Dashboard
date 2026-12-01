@@ -3,6 +3,11 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.10.3] - 2026-12-01
+### Added & Fixed
+- **Specific-Number Pairing Code Mode**: Added `POST /api/whatsapp/pairing-code` (`/pairing-code` in `whatsapp-bridge/server.js`) and UI **Link via Code** flow (`static/whatsapp/index.html`) calling `sock.requestPairingCode(digits)` for pairing a specific WhatsApp number without needing QR camera scanning, plus optional `target_phone` lock on QR linking.
+- **QR Validity & Post-Scan Handshake Fix**: Switched bridge fingerprint to `Browsers.ubuntu('Chrome')`, cleared stale QR images immediately on socket `close`, enlarged QR quiet-zone (`margin: 3`, `scale: 7`), gated `pollQr()` strictly to `connecting` sockets, and handled `515 restartRequired` with an immediate `250ms` reconnect.
+
 ## [1.10.2] - 2026-12-01
 ### Fixed
 - **WhatsApp Bridge (`whatsapp-bridge/server.js`)**: Resolved live WhatsApp Web protocol version via `fetchLatestWaWebVersion()` (with fallback and `WA_VERSION` override) plus Baileys connection timeouts (`60s` connect / `120s` query / `25s` keepalive), eliminating the `405 Connection Failure` that prevented QR code generation.

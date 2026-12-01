@@ -3183,6 +3183,8 @@ def wa_status():
                 "qrAvailable": bool(data.get("qrAvailable")),
                 "connectedAt": data.get("connectedAt"),
                 "lastError": data.get("lastError"),
+                "targetPhone": data.get("targetPhone"),
+                "pairingCode": data.get("pairingCode"),
             }
     except Exception as exc:
         bridge["lastError"] = str(exc)
@@ -3200,9 +3202,23 @@ def wa_qr():
 
 @app.route("/api/whatsapp/connect", methods=["POST"])
 def wa_connect():
+    payload = request.json or {}
     try:
-        code, data = _wa_bridge_request("POST", "/connect", timeout=10)
+        code, data = _wa_bridge_request("POST", "/connect", payload=payload, timeout=10)
         return jsonify(data), code
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"WhatsApp bridge unreachable: {exc}"}), 503
+
+
+@app.route("/api/whatsapp/pairing-code", methods=["POST"])
+def wa_pairing_code():
+    data = request.json or {}
+    phone = (data.get("phone") or "").strip()
+    if not phone:
+        return jsonify({"ok": False, "message": "Specific WhatsApp phone number is required (e.g. 01712345678)."}), 400
+    try:
+        code, resp = _wa_bridge_request("POST", "/pairing-code", payload={"phone": phone}, timeout=16)
+        return jsonify(resp), code
     except Exception as exc:
         return jsonify({"ok": False, "error": f"WhatsApp bridge unreachable: {exc}"}), 503
 

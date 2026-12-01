@@ -243,18 +243,32 @@
 
   <!-- QR & Session Modal -->
   <div id="qrModal" class="modal-backdrop hidden">
-    <div class="modal" style="max-width:460px;text-align:center;">
+    <div class="modal" style="max-width:500px;text-align:center;">
       <div class="modal-head">
         <h3>WhatsApp Device Linking</h3>
         <button id="btnCloseQr">Close</button>
       </div>
       <p id="qrStatusDesc" style="font-size:12px;color:var(--muted);margin-bottom:10px;">
-        Open WhatsApp on phone -> Linked Devices -> Link a Device -> Scan QR
+        Link a specific NGNC WhatsApp number via 8-digit Pairing Code or QR scan
       </p>
-      <div id="qrImageWrap" class="hidden">
-        <div class="qr-box"><img id="qrImage" src="" alt="WhatsApp QR" style="width:240px;height:240px;display:block;"></div>
+
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+        <input id="waTargetPhone" placeholder="Specific WhatsApp No. (e.g. 017XXXXXXXX)" style="flex:1;">
+        <button id="btnPairingCode" class="btn-primary">Link via Code</button>
       </div>
-      <div id="qrEmptyMsg" style="padding:20px;color:#94a3b8;font-size:12px;">Click "Connect / Generate QR" to pair WhatsApp Web.</div>
+
+      <div id="pairingCodeBox" class="hidden" style="margin:10px auto 12px;padding:14px 16px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.4);border-radius:10px;">
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">
+          WhatsApp on Phone &rarr; Linked Devices &rarr; Link a Device &rarr; <strong>Link with phone number instead</strong>:
+        </div>
+        <div id="pairingCodeText" style="font-family:'JetBrains Mono',monospace;font-size:26px;font-weight:800;letter-spacing:4px;color:#38bdf8;">---- ----</div>
+      </div>
+
+      <div id="qrImageWrap" class="hidden">
+        <div class="qr-box"><img id="qrImage" src="" alt="WhatsApp QR" style="width:244px;height:244px;display:block;image-rendering:pixelated;"></div>
+        <div id="qrFreshHint" style="font-size:11px;color:#94a3b8;margin-top:6px;">Open WhatsApp &rarr; Linked Devices &rarr; Link a Device &rarr; Scan QR</div>
+      </div>
+      <div id="qrEmptyMsg" style="padding:18px;color:#94a3b8;font-size:12px;">Enter your specific number above and click "Link via Code", or click "Connect / Generate QR".</div>
       <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
         <button id="btnStartConnect" class="btn-green">Connect / Generate QR</button>
         <button id="btnDisconnectSession" class="btn-amber">Disconnect</button>
@@ -673,36 +687,51 @@
     async function pollQr() {
       const wrap = document.getElementById('qrImageWrap');
       const empty = document.getElementById('qrEmptyMsg');
+      const pBox = document.getElementById('pairingCodeBox');
       try {
         const res = await fetch('/api/whatsapp/qr');
         const data = await res.json();
         if (!res.ok) {
           wrap.classList.add('hidden');
+          pBox.classList.add('hidden');
           empty.classList.remove('hidden');
           empty.textContent = data.message || data.error || `Error (${res.status})`;
           return;
         }
         if (data.status === 'connected') {
           wrap.classList.add('hidden');
+          pBox.classList.add('hidden');
           empty.classList.remove('hidden');
           empty.textContent = `WhatsApp Web is connected${data.phone ? ' (+' + data.phone + ')' : ''} and receiving live messages!`;
           loadStatus();
           return;
         }
-        if (data.qr) {
+        if (data.status === 'connecting' && data.pairingCode) {
+          wrap.classList.add('hidden');
+          empty.classList.add('hidden');
+          pBox.classList.remove('hidden');
+          document.getElementById('pairingCodeText').textContent = data.pairingCode;
+          return;
+        }
+        pBox.classList.add('hidden');
+        if (data.status === 'connecting' && data.qr) {
           document.getElementById('qrImage').src = data.qr;
           wrap.classList.remove('hidden');
           empty.classList.add('hidden');
+          if (data.generated_at) {
+            const t = new Date(data.generated_at).toLocaleTimeString();
+            document.getElementById('qrFreshHint').textContent = `Active QR (${t})${data.targetPhone ? ' · Locked to +' + data.targetPhone : ''} — Scan in WhatsApp -> Linked Devices`;
+          }
           return;
         }
         wrap.classList.add('hidden');
         empty.classList.remove('hidden');
         if (data.lastError) {
-          empty.textContent = `WhatsApp connection notice: ${data.lastError}. Retrying...`;
+          empty.textContent = `WhatsApp notice: ${data.lastError}`;
         } else if (data.status === 'connecting') {
-          empty.textContent = 'Generating WhatsApp QR code... please wait a moment.';
+          empty.textContent = 'Generating WhatsApp QR / handshake... please wait a moment.';
         } else {
-          empty.textContent = 'Click "Connect / Generate QR" to pair WhatsApp Web.';
+          empty.textContent = 'Enter your specific number and click "Link via Code", or click "Connect / Generate QR".';
         }
       } catch (err) {
         wrap.classList.add('hidden');
@@ -713,11 +742,19 @@
 
     async function triggerWaConnect() {
       const empty = document.getElementById('qrEmptyMsg');
+      const targetPhone = (document.getElementById('waTargetPhone').value || '').trim();
+      if (targetPhone) localStorage.setItem('wa_target_phone', targetPhone);
+      else localStorage.removeItem('wa_target_phone');
       document.getElementById('qrImageWrap').classList.add('hidden');
+      document.getElementById('pairingCodeBox').classList.add('hidden');
       empty.classList.remove('hidden');
-      empty.textContent = 'Generating WhatsApp QR code...';
+      empty.textContent = 'Generating fresh WhatsApp QR code...';
       try {
-        const res = await fetch('/api/whatsapp/connect', { method: 'POST' });
+        const res = await fetch('/api/whatsapp/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target_phone: targetPhone }),
+        });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
           const msg = data.message || data.error || `Connect failed (${res.status})`;
@@ -733,6 +770,42 @@
         const msg = err.message || 'Failed to contact WhatsApp bridge';
         empty.textContent = msg;
         showToast(msg, true);
+      }
+    }
+
+    async function triggerPairingCode() {
+      const phone = (document.getElementById('waTargetPhone').value || '').trim();
+      if (!phone) {
+        showToast('Enter the specific WhatsApp phone number first (e.g. 017XXXXXXXX).', true);
+        document.getElementById('waTargetPhone').focus();
+        return;
+      }
+      localStorage.setItem('wa_target_phone', phone);
+      const empty = document.getElementById('qrEmptyMsg');
+      document.getElementById('qrImageWrap').classList.add('hidden');
+      document.getElementById('pairingCodeBox').classList.add('hidden');
+      empty.classList.remove('hidden');
+      empty.textContent = `Requesting 8-digit pairing code for ${phone}...`;
+      try {
+        const res = await fetch('/api/whatsapp/pairing-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.pairing_code) {
+          const msg = data.message || data.error || data.lastError || `Pairing failed (${res.status})`;
+          empty.textContent = msg;
+          showToast(msg, true);
+          return;
+        }
+        empty.classList.add('hidden');
+        document.getElementById('pairingCodeBox').classList.remove('hidden');
+        document.getElementById('pairingCodeText').textContent = data.pairing_code;
+        showToast(`Pairing code ready for +${data.phone}: ${data.pairing_code}`);
+      } catch (err) {
+        empty.textContent = err.message || 'Pairing request failed';
+        showToast(empty.textContent, true);
       }
     }
 
@@ -783,13 +856,17 @@
     });
 
     document.getElementById('btnQrModal').addEventListener('click', async () => {
+      const savedPhone = localStorage.getItem('wa_target_phone');
+      if (savedPhone && !document.getElementById('waTargetPhone').value) {
+        document.getElementById('waTargetPhone').value = savedPhone;
+      }
       document.getElementById('qrModal').classList.remove('hidden');
       await pollQr();
       try {
         const sr = await fetch('/api/whatsapp/status');
         const sd = sr.ok ? await sr.json() : {};
         const st = sd?.bridge?.status || 'disconnected';
-        if (st !== 'connected' && !sd?.bridge?.qrAvailable) {
+        if (st !== 'connected' && !sd?.bridge?.qrAvailable && !sd?.bridge?.pairingCode) {
           triggerWaConnect();
         }
       } catch (_) {}
@@ -801,6 +878,7 @@
       clearInterval(state.qrTimer);
     });
     document.getElementById('btnStartConnect').addEventListener('click', triggerWaConnect);
+    document.getElementById('btnPairingCode').addEventListener('click', triggerPairingCode);
     document.getElementById('btnDisconnectSession').addEventListener('click', async () => {
       await fetch('/api/whatsapp/disconnect', { method: 'POST' });
       loadStatus();

@@ -6,6 +6,7 @@ import express from 'express';
 import QRCode from 'qrcode';
 import pino from 'pino';
 import makeWASocket, {
+  Browsers,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
@@ -53,6 +54,9 @@ const state = {
   qrAvailable: false,
   lastQrDataUrl: null,
   lastQrAt: null,
+  pairingCode: null,
+  pairingPhone: null,
+  targetPhone: null,
   connectedAt: null,
   lastError: null,
   reconnectAttempts: 0,
@@ -299,12 +303,24 @@ function clearReconnect() {
   }
 }
 
-function scheduleReconnect() {
+function normalizePhoneDigits(raw, countryCode = '880') {
+  let d = digitsOnly(raw);
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('0')) d = countryCode + d.slice(1);
+  else if (!d.startsWith(countryCode) && d.length <= 10) d = countryCode + d;
+  return d;
+}
+
+function scheduleReconnect(customDelayMs = null, resetAttempts = false) {
   clearReconnect();
-  const delay = Math.min(60_000, 10_000 + state.reconnectAttempts * 5_000);
-  state.reconnectAttempts += 1;
+  if (resetAttempts) state.reconnectAttempts = 0;
+  const delay = customDelayMs != null
+    ? customDelayMs
+    : Math.min(60_000, 3_000 + state.reconnectAttempts * 4_000);
+  if (customDelayMs == null) state.reconnectAttempts += 1;
   reconnectTimer = setTimeout(() => {
-    connectWhatsApp().catch((e) => {
+    connectWhatsApp({ pairingPhone: state.pairingPhone, targetPhone: state.targetPhone }).catch((e) => {
       state.lastError = e.message;
     });
   }, delay);
@@ -331,7 +347,7 @@ async function resolveWaVersion() {
   return [2, 3000, 1056685290];
 }
 
-async function connectWhatsApp() {
+async function connectWhatsApp(opts = {}) {
   clearReconnect();
   const gen = ++connectGeneration;
   if (sock) {
@@ -342,14 +358,38 @@ async function connectWhatsApp() {
     sock = null;
   }
 
+  const pairingPhone = opts.pairingPhone ? normalizePhoneDigits(opts.pairingPhone) : null;
+  const targetPhone = opts.targetPhone ? normalizePhoneDigits(opts.targetPhone) : (opts.clearTarget ? null : state.targetPhone);
+
+  if (pairingPhone) {
+    try {
+      const credsPath = path.join(AUTH_DIR, 'creds.json');
+      if (fs.existsSync(credsPath)) {
+        const c = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
+        if (!c?.registered) {
+          fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+          fs.mkdirSync(AUTH_DIR, { recursive: true });
+        }
+      }
+    } catch (_) {}
+  }
+
   state.status = 'connecting';
   state.lastError = null;
+  state.qrAvailable = false;
+  state.lastQrDataUrl = null;
+  state.lastQrAt = null;
+  state.pairingCode = null;
+  state.pairingPhone = pairingPhone;
+  state.targetPhone = targetPhone || pairingPhone || null;
 
   const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   const version = await resolveWaVersion();
-  console.log(`[WA-Bridge] Connecting with WA Web version ${version.join('.')}`);
+  console.log(`[WA-Bridge] Connecting with WA Web version ${version.join('.')}${pairingPhone ? ' (pairing ' + pairingPhone + ')' : ''}`);
 
   if (gen !== connectGeneration) return;
+
+  let pairingCodeRequested = false;
 
   sock = makeWASocket({
     version,
@@ -359,7 +399,7 @@ async function connectWhatsApp() {
       creds: authState.creds,
       keys: makeCacheableSignalKeyStore(authState.keys, log),
     },
-    browser: ['NGNC-Dashboard', 'Chrome', '128.0.0'],
+    browser: Browsers.ubuntu('Chrome'),
     markOnlineOnConnect: false,
     syncFullHistory: false,
     generateHighQualityLinkPreview: false,
@@ -376,26 +416,66 @@ async function connectWhatsApp() {
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
-      try {
-        state.lastQrDataUrl = await QRCode.toDataURL(qr, { margin: 1, scale: 6, errorCorrectionLevel: 'M' });
-        state.lastQrAt = new Date().toISOString();
-        state.qrAvailable = true;
-        state.status = 'connecting';
-      } catch (e) {
-        state.lastError = e.message;
+      if (pairingPhone && !pairingCodeRequested && !authState.creds.registered) {
+        pairingCodeRequested = true;
+        try {
+          const rawCode = await sock.requestPairingCode(pairingPhone);
+          const clean = String(rawCode || '').trim().toUpperCase();
+          state.pairingCode = clean.length === 8 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
+          state.status = 'connecting';
+          console.log(`[WA-Bridge] Pairing code generated for ${pairingPhone}`);
+        } catch (err) {
+          state.lastError = `Pairing code error: ${err.message}`;
+          console.warn('[WA-Bridge] requestPairingCode error:', err.message);
+        }
+      } else if (!pairingPhone) {
+        try {
+          state.lastQrDataUrl = await QRCode.toDataURL(qr, { margin: 3, scale: 7, errorCorrectionLevel: 'M' });
+          state.lastQrAt = new Date().toISOString();
+          state.qrAvailable = true;
+          state.status = 'connecting';
+        } catch (e) {
+          state.lastError = e.message;
+        }
       }
     }
 
     if (connection === 'open') {
+      const meId = normJid(sock.user?.id || '');
+      const linkedPhone = meId ? digitsOnly(meId.split('@')[0]) : null;
+      if (state.targetPhone && linkedPhone && linkedPhone !== state.targetPhone) {
+        state.lastError = `Linked +${linkedPhone}, expected specific number +${state.targetPhone}. Unlinking mismatched session.`;
+        console.warn(`[WA-Bridge] ${state.lastError}`);
+        try { await sock.logout(); } catch (_) {}
+        try {
+          sock.ev.removeAllListeners();
+          sock.end?.(new Error('Phone mismatch'));
+        } catch (_) {}
+        sock = null;
+        try {
+          fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+          fs.mkdirSync(AUTH_DIR, { recursive: true });
+        } catch (_) {}
+        state.status = 'disconnected';
+        state.qrAvailable = false;
+        state.lastQrDataUrl = null;
+        state.pairingCode = null;
+        state.phone = null;
+        return;
+      }
+
       state.status = 'connected';
       state.qrAvailable = false;
       state.lastQrDataUrl = null;
+      state.lastQrAt = null;
+      state.pairingCode = null;
+      state.pairingPhone = null;
       state.connectedAt = new Date().toISOString();
       state.reconnectAttempts = 0;
       state.lastError = null;
-      const meId = normJid(sock.user?.id || '');
-      state.phone = meId ? digitsOnly(meId.split('@')[0]) : null;
+      state.phone = linkedPhone;
       state.pushName = sock.user?.name || sock.user?.notify || null;
+      console.log(`[WA-Bridge] Connected as +${state.phone || '?'} (${state.pushName || 'No Name'})`);
 
       // Sync participating groups directory immediately
       refreshGroupDirectory()
@@ -415,17 +495,32 @@ async function connectWhatsApp() {
     } else if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
       const errMsg = lastDisconnect?.error?.message || `Disconnected (${code || 'unknown'})`;
-      state.lastError = errMsg;
-      if (code === DisconnectReason.loggedOut) {
+      const restartRequired = code === DisconnectReason.restartRequired || code === 515;
+      const loggedOut = code === DisconnectReason.loggedOut || code === 401;
+
+      state.qrAvailable = false;
+      state.lastQrDataUrl = null;
+      state.lastQrAt = null;
+
+      if (restartRequired) {
+        console.log('[WA-Bridge] 515 restart required after pairing — reconnecting immediately');
+        state.status = 'connecting';
+        state.lastError = null;
+        state.pairingPhone = null;
+        scheduleReconnect(250, true);
+      } else if (loggedOut) {
+        console.warn('[WA-Bridge] Logged out / unlinked (401)');
         state.status = 'logged_out';
-        state.qrAvailable = false;
-        state.lastQrDataUrl = null;
+        state.lastError = errMsg;
+        state.pairingCode = null;
         try {
           fs.rmSync(AUTH_DIR, { recursive: true, force: true });
           fs.mkdirSync(AUTH_DIR, { recursive: true });
         } catch (_) {}
       } else {
+        console.warn(`[WA-Bridge] Connection closed (${code || 'err'}): ${errMsg}`);
         state.status = 'disconnected';
+        state.lastError = errMsg;
         scheduleReconnect();
       }
     }
@@ -508,6 +603,8 @@ app.get('/status', requireBridgeAuth, (_req, res) => {
     status: state.status,
     phone: state.phone,
     pushName: state.pushName,
+    targetPhone: state.targetPhone,
+    pairingCode: state.pairingCode,
     qrAvailable: state.qrAvailable,
     lastQrAt: state.lastQrAt,
     connectedAt: state.connectedAt,
@@ -521,6 +618,9 @@ app.get('/qr', requireBridgeAuth, (_req, res) => {
     status: state.status,
     qr: state.lastQrDataUrl,
     qrAvailable: state.qrAvailable,
+    pairingCode: state.pairingCode,
+    pairingPhone: state.pairingPhone,
+    targetPhone: state.targetPhone,
     phone: state.phone,
     pushName: state.pushName,
     lastError: state.lastError,
@@ -528,10 +628,38 @@ app.get('/qr', requireBridgeAuth, (_req, res) => {
   });
 });
 
-app.post('/connect', requireBridgeAuth, async (_req, res) => {
+app.post('/connect', requireBridgeAuth, async (req, res) => {
   try {
-    await connectWhatsApp();
-    res.json({ ok: true, status: state.status });
+    const targetPhone = String(req.body?.target_phone || '').trim();
+    await connectWhatsApp({ targetPhone: targetPhone || null, clearTarget: !targetPhone });
+    res.json({ ok: true, status: state.status, targetPhone: state.targetPhone });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/pairing-code', requireBridgeAuth, async (req, res) => {
+  try {
+    const rawPhone = String(req.body?.phone || '').trim();
+    const digits = normalizePhoneDigits(rawPhone);
+    if (!digits || digits.length < 10) {
+      return res.status(400).json({ ok: false, error: 'Valid WhatsApp phone number is required (e.g. 01712345678).' });
+    }
+    await connectWhatsApp({ pairingPhone: digits, targetPhone: digits });
+    for (let i = 0; i < 20; i++) {
+      if (state.pairingCode || state.status === 'connected' || state.lastError) break;
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    if (state.lastError && !state.pairingCode) {
+      return res.status(500).json({ ok: false, error: state.lastError });
+    }
+    res.json({
+      ok: true,
+      status: state.status,
+      phone: digits,
+      pairing_code: state.pairingCode,
+      lastError: state.lastError,
+    });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

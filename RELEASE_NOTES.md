@@ -2,6 +2,21 @@
 
 ---
 
+## v1.10.3 (2026-12-01) — Specific Number Pairing Code Mode & QR Scan Validity Fix
+
+### Improvements & Fixes
+- **Link via Phone Number (8-Digit Pairing Code) (`whatsapp-bridge/server.js`, `app.py`, `static/whatsapp/index.html`)**:
+  - Added **Specific WhatsApp No.** input (`017XXXXXXXX` / `88017XXXXXXXX`) and **Link via Code** (`POST /api/whatsapp/pairing-code`) using Baileys `sock.requestPairingCode()` with `Browsers.ubuntu('Chrome')`, displaying a selectable 8-character code (`XXXX-XXXX`) for direct **WhatsApp -> Linked Devices -> Link with phone number instead** pairing.
+  - Optional specific-number guard when linking via QR (`target_phone`) automatically verifies the paired phone number matches if specified.
+- **Fixed "Not a valid QR code" & Pairing Completion Stalls (`whatsapp-bridge/server.js`, `static/whatsapp/index.html`)**:
+  - Switched browser fingerprint to `Browsers.ubuntu('Chrome')`, cleared stale/expired `lastQrDataUrl` & `qrAvailable` immediately when `connection === 'close'`, increased QR quiet-zone padding (`margin: 3`, `scale: 7`), and enforced only live `status === 'connecting'` QR rendering in `pollQr()`.
+  - Added immediate `250ms` reconnect handling on `515 restartRequired` (WhatsApp's mandatory post-scan handshake restart) so linking finishes right after scanning instead of waiting in backoff.
+- **Versioned Artifacts (`v1.10.3`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.3.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.3.apk`
+
+---
+
 ## v1.10.2 (2026-12-01) — Live WhatsApp Web QR Pairing Fix & 1-Click Connect Diagnostics
 
 ### Bug Fixes
