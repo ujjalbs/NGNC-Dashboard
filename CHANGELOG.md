@@ -3,6 +3,10 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.10.8] - 2026-12-01
+### Added
+- **Main Dashboard `WhatsApp OPS` Quick Widget (`static/index.html`, `static/style.css`, `static/script.js`, `app.py`)**: Added live **WhatsApp OPS** widget beside **NCSS Tasks** inside Portal Quick Links bar showing total count (`#waWidgetTotal`) and clickable category pills (`Installation`, `T-Shoot`, `SAT`) populated from `/api/dashboard-state` (`wa_summary`) that deep-link straight to the matching category in `/whatsapp/`.
+
 ## [1.10.7] - 2026-12-01
 ### Fixed
 - **Clean Separation of `SAT` vs `Troubleshoot` & `Installation` (`database.py`, `static/whatsapp/index.html`)**: Switched `SAT & NGNC` (`120363047149123050@g.us`) to dedicated `group_tag = 'sat'`, migrated existing `SAT & NGNC` messages to `ngnc_domain = 'sat'` (`migrate_sat_group_domain_v1`), and added purple `.msg-card.sat` styling so **SAT Only** shows strictly `SAT`-badged cards and **Troubleshoot Only** stays non-overlapping.

@@ -2702,14 +2702,19 @@ def get_dashboard_state():
         shifts = database.db_get_shifts()
         duty_status = compute_duty_status_payload()
         ncss_summary = database.db_get_ncss_summary()
-        
+        try:
+            wa_summary = database.db_get_wa_stats()
+        except Exception:
+            wa_summary = {}
+
         return jsonify({
             "tasks": filtered_tasks,
             "users": safe_users,
             "roster": roster,
             "shifts": shifts,
             "duty_status": duty_status,
-            "ncss_summary": ncss_summary
+            "ncss_summary": ncss_summary,
+            "wa_summary": wa_summary
         })
     except Exception as e:
         print(f"Error loading dashboard state: {e}")

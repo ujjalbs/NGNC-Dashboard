@@ -4134,6 +4134,82 @@ body.light-theme .ncss-counter-label {
     color: #475569;
 }
 
+/* WhatsApp OPS Quick Launcher Widget */
+.wa-quick-widget {
+    width: 268px;
+}
+
+.wa-widget-launcher-btn {
+    background: linear-gradient(135deg, rgba(34, 197, 94, 0.2), rgba(16, 185, 129, 0.28));
+    border-color: rgba(34, 197, 94, 0.45);
+    color: #4ade80;
+    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.16);
+}
+
+.wa-widget-launcher-btn:hover {
+    background: linear-gradient(135deg, #10b981, #059669);
+    color: #ffffff;
+    box-shadow: 0 6px 16px rgba(16, 185, 129, 0.32);
+}
+
+.wa-widget-total-badge {
+    font-size: 0.72rem;
+    font-weight: 800;
+    padding: 0.08rem 0.45rem;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(74, 222, 128, 0.45);
+    color: #86efac;
+}
+
+.wa-widget-launcher-btn:hover .wa-widget-total-badge {
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.5);
+    color: #ffffff;
+}
+
+.ncss-counter-pill.counter-wa-install {
+    border-color: rgba(52, 211, 153, 0.35);
+    background: rgba(16, 185, 129, 0.09);
+}
+.ncss-counter-pill.counter-wa-install .ncss-counter-val {
+    color: #34d399;
+}
+
+.ncss-counter-pill.counter-wa-tshoot {
+    border-color: rgba(249, 115, 22, 0.35);
+    background: rgba(249, 115, 22, 0.09);
+}
+.ncss-counter-pill.counter-wa-tshoot .ncss-counter-val {
+    color: #fb923c;
+}
+
+.ncss-counter-pill.counter-wa-sat {
+    border-color: rgba(168, 85, 247, 0.38);
+    background: rgba(168, 85, 247, 0.1);
+}
+.ncss-counter-pill.counter-wa-sat .ncss-counter-val {
+    color: #c084fc;
+}
+
+body.light-theme .wa-widget-launcher-btn {
+    background: linear-gradient(135deg, rgba(34, 197, 94, 0.14), rgba(16, 185, 129, 0.2));
+    color: #15803d;
+    border-color: rgba(22, 163, 74, 0.4);
+}
+body.light-theme .wa-widget-launcher-btn:hover {
+    background: linear-gradient(135deg, #10b981, #059669);
+    color: #ffffff;
+}
+body.light-theme .wa-widget-total-badge {
+    background: rgba(22, 163, 74, 0.14);
+    border-color: rgba(22, 163, 74, 0.35);
+    color: #15803d;
+}
+body.light-theme .ncss-counter-pill.counter-wa-install .ncss-counter-val { color: #059669; }
+body.light-theme .ncss-counter-pill.counter-wa-tshoot .ncss-counter-val { color: #ea580c; }
+body.light-theme .ncss-counter-pill.counter-wa-sat .ncss-counter-val { color: #9333ea; }
+
 @media (max-width: 900px) {
     .ncss-quick-links-layout {
         flex-direction: column;

@@ -4,7 +4,7 @@
  * Caches application shell while keeping dynamic API requests live
  */
 
-const CACHE_NAME = 'ngnc-tasks-pwa-v8';
+const CACHE_NAME = 'ngnc-tasks-pwa-v9';
 const STATIC_ASSETS = [
     '/',
     '/index.html',

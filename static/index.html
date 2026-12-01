@@ -181,6 +181,34 @@
                         </div>
                     </div>
 
+                    <!-- WhatsApp OPS Quick Launcher & Category Counters -->
+                    <div class="ncss-quick-widget wa-quick-widget">
+                        <button type="button" id="btnWaWidgetLauncher" class="ncss-widget-launcher-btn wa-widget-launcher-btn" title="Open WhatsApp Operations Module">
+                            <span style="display: inline-flex; align-items: center; gap: 0.45rem;">
+                                <i data-lucide="message-square" style="width: 17px; height: 17px;"></i>
+                                <span>WhatsApp OPS</span>
+                            </span>
+                            <span style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                                <span id="waWidgetTotal" class="wa-widget-total-badge">0</span>
+                                <i data-lucide="chevron-right" style="width: 15px; height: 15px; opacity: 0.85;"></i>
+                            </span>
+                        </button>
+                        <div class="ncss-widget-counters">
+                            <button type="button" id="btnWaWidgetInstall" class="ncss-counter-pill counter-wa-install" title="Open WhatsApp Installation Messages">
+                                <span class="ncss-counter-label">Installation</span>
+                                <span id="waWidgetInstall" class="ncss-counter-val">0</span>
+                            </button>
+                            <button type="button" id="btnWaWidgetTshoot" class="ncss-counter-pill counter-wa-tshoot" title="Open WhatsApp Troubleshoot Messages">
+                                <span class="ncss-counter-label">T-Shoot</span>
+                                <span id="waWidgetTshoot" class="ncss-counter-val">0</span>
+                            </button>
+                            <button type="button" id="btnWaWidgetSat" class="ncss-counter-pill counter-wa-sat" title="Open WhatsApp SAT Messages">
+                                <span class="ncss-counter-label">SAT</span>
+                                <span id="waWidgetSat" class="ncss-counter-val">0</span>
+                            </button>
+                        </div>
+                    </div>
+
                     <!-- NCSS Task Management Quick Launcher & Live Counters -->
                     <div class="ncss-quick-widget">
                         <button type="button" id="btnOpenNcssTasks" class="ncss-widget-launcher-btn" title="Open NCSS Task Management">

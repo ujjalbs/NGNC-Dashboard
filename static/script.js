@@ -2453,6 +2453,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.ncss_summary && typeof updateNcssWidgetSummary === 'function') {
                 updateNcssWidgetSummary(data.ncss_summary);
             }
+            if (data.wa_summary && typeof updateWaWidgetSummary === 'function') {
+                updateWaWidgetSummary(data.wa_summary);
+            }
             if (latestDutyStatus && Array.isArray(latestDutyStatus.quick_task_presets)) {
                 quickTaskPresets = latestDutyStatus.quick_task_presets;
             }
@@ -2483,7 +2486,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 rLen: (data.roster || []).length,
                 bTotal: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_count : 0,
                 bSec: latestDutyStatus && latestDutyStatus.break_totals_today ? latestDutyStatus.break_totals_today.total_seconds : 0,
-                ncss: data.ncss_summary || null
+                ncss: data.ncss_summary || null,
+                wa: data.wa_summary || null
             });
             const hasChanged = (window.__lastStateFingerprint !== stateFingerprint);
             window.__lastStateFingerprint = stateFingerprint;
@@ -5624,6 +5628,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function updateWaWidgetSummary(summary) {
+        if (!summary) return;
+        const tot = Number(summary.today_relevant || 0);
+        const inst = Number(summary.today_installation || 0);
+        const ts = Number(summary.today_troubleshoot || 0);
+        const sat = Number(summary.today_sat || 0);
+        const elTot = document.getElementById('waWidgetTotal');
+        const elInst = document.getElementById('waWidgetInstall');
+        const elTs = document.getElementById('waWidgetTshoot');
+        const elSat = document.getElementById('waWidgetSat');
+        if (elTot) elTot.textContent = tot;
+        if (elInst) elInst.textContent = inst;
+        if (elTs) elTs.textContent = ts;
+        if (elSat) elSat.textContent = sat;
+    }
+
     const ncssSearchInput = document.getElementById('ncssSearchInput');
     const ncssScopeFilter = document.getElementById('ncssScopeFilter');
     const ncssAssigneeFilter = document.getElementById('ncssAssigneeFilter');
@@ -6299,6 +6319,21 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnNcssWidgetToday) {
         btnNcssWidgetToday.addEventListener('click', () => openNcssModalWithFilter('ALL'));
     }
+
+    const waWidgetBindings = [
+        ['btnWaWidgetLauncher', '/whatsapp/'],
+        ['btnWaWidgetInstall', '/whatsapp/?domain=installation'],
+        ['btnWaWidgetTshoot', '/whatsapp/?domain=troubleshoot'],
+        ['btnWaWidgetSat', '/whatsapp/?domain=sat']
+    ];
+    waWidgetBindings.forEach(([elId, targetUrl]) => {
+        const el = document.getElementById(elId);
+        if (el) {
+            el.addEventListener('click', () => {
+                window.open(targetUrl, '_blank');
+            });
+        }
+    });
 
     if (btnCloseNcssTasksModal) {
         btnCloseNcssTasksModal.addEventListener('click', () => {

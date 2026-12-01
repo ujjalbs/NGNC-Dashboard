@@ -2,6 +2,22 @@
 
 ---
 
+## v1.10.8 (2026-12-01) — Main Dashboard `WhatsApp OPS` Quick Launcher & Category Counter Widget
+
+### Additions
+- **`WhatsApp OPS` Widget Inside Portal Quick Links Bar ([static/index.html](file:///D:/AI-Projects/NGNC-Dashboard/static/index.html), [static/style.css](file:///D:/AI-Projects/NGNC-Dashboard/static/style.css), [static/script.js](file:///D:/AI-Projects/NGNC-Dashboard/static/script.js), [app.py](file:///D:/AI-Projects/NGNC-Dashboard/app.py))**:
+  - Placed directly beside **NCSS Tasks** inside the Portal Quick Links bar with live counts synced via `/api/dashboard-state` (`wa_summary`).
+  - Displays **`WhatsApp OPS`** with total live message badge (`today_relevant`), plus 3 clickable category counter pills underneath:
+    - **`Installation`** → opens `/whatsapp/?domain=installation`
+    - **`T-Shoot`** → opens `/whatsapp/?domain=troubleshoot`
+    - **`SAT`** → opens `/whatsapp/?domain=sat`
+  - Bumped PWA Service Worker cache (`static/sw.js` → `ngnc-tasks-pwa-v9`).
+- **Versioned Artifacts (`v1.10.8`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.8.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.8.apk`
+
+---
+
 ## v1.10.7 (2026-12-01) — Isolated `SAT & NGNC` Group Domain (`sat`) & Purple `SAT` Feed Cards
 
 ### Fixes
