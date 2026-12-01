@@ -485,7 +485,8 @@ class ApiClient(context: Context, initialBaseUrl: String) {
                 bStatus = j.optJSONObject("bridge")?.optString("status", "disconnected") ?: "disconnected"
             }
         }
-        val msgReq = Request.Builder().url(url("/api/whatsapp/messages?domain=${URLEncoder.encode(domain, "UTF-8")}&limit=60")).get().build()
+        val taggedParam = if (domain == "all") "0" else "1"
+        val msgReq = Request.Builder().url(url("/api/whatsapp/messages?domain=${URLEncoder.encode(domain, "UTF-8")}&tagged_only=$taggedParam&limit=60")).get().build()
         client.newCall(msgReq).execute().use { r ->
             if (!r.isSuccessful) throw RuntimeException("WhatsApp feed error (${r.code})")
             val j = JSONObject(r.body?.string() ?: "{}")

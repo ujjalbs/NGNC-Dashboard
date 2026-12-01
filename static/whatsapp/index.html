@@ -187,7 +187,8 @@
     <div class="actions">
       <span id="connPill" class="status-pill offline"><span class="dot"></span><span id="connText">Checking...</span></span>
       <button id="btnQrModal" class="btn-green">Connect / QR</button>
-      <button id="btnGroupsModal" class="btn-primary">Tag Groups (<span id="grpCount">0</span>)</button>
+      <button id="btnGroupsModal" class="btn-primary">WhatsApp Groups (<span id="grpCount">0</span>)</button>
+      <button id="btnStaffModal" class="btn-primary">Staff &amp; Teams (<span id="staffCount">0</span>)</button>
       <button id="btnSyncNow">Sync Groups</button>
       <button id="btnLiveToggle" class="btn-green">Live 5s: ON</button>
       <button onclick="window.location.href='/'">Main Dashboard</button>
@@ -223,6 +224,9 @@
         <option value="168">Last 7 Days</option>
         <option value="720">Last 30 Days</option>
       </select>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;" title="Show only messages from tagged NGNC groups (e.g. SAT &amp; NGNC, Troubleshooting, Installation)">
+        <input type="checkbox" id="taggedOnly" checked> Tagged NGNC Groups Only
+      </label>
       <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;">
         <input type="checkbox" id="unlinkedOnly"> Unlinked Only
       </label>
@@ -259,30 +263,126 @@
     </div>
   </div>
 
-  <!-- Group Classifier Modal -->
+  <!-- WhatsApp Groups Modal -->
   <div id="groupsModal" class="modal-backdrop hidden">
-    <div class="modal">
+    <div class="modal" style="max-width:1020px;">
       <div class="modal-head">
         <div>
-          <h3>Classify WhatsApp Groups</h3>
-          <p style="font-size:11px;color:var(--muted);">Tag your NGNC Installation &amp; Troubleshoot groups or ignore unrelated chats</p>
+          <h3>WhatsApp Groups</h3>
+          <p style="font-size:11px;color:var(--muted);">Add, search, tag or remove NGNC Installation &amp; Troubleshoot groups</p>
         </div>
         <div style="display:flex;gap:6px;">
-          <button id="btnReloadGroups" class="btn-primary">Reload Live Groups</button>
+          <button id="btnReloadGroups" class="btn-primary">Load groups from WhatsApp</button>
           <button id="btnCloseGroups">Close</button>
         </div>
       </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px;background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:10px;margin-bottom:10px;">
+        <input id="newGroupJid" placeholder="WA Group ID (e.g. 120363227435886041@g.us)" style="flex:1.2;min-width:210px;">
+        <input id="newGroupTitle" placeholder="Title (e.g. NGNC(B2B,Infra)Installation)" style="flex:1;min-width:190px;">
+        <select id="newGroupTag" style="min-width:190px;">
+          <option value="both">Installation &amp; Troubleshoot</option>
+          <option value="installation">Installation Only</option>
+          <option value="troubleshoot">Troubleshoot Only</option>
+          <option value="unassigned">Auto-Detect Keywords</option>
+        </select>
+        <button id="btnAddGroup" class="btn-primary">Add</button>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+        <input id="groupModalSearch" placeholder="Search title or WA Group ID (e.g. ngnc)..." style="flex:1;min-width:220px;">
+        <select id="groupModalTagFilter">
+          <option value="all">All types</option>
+          <option value="ngnc_tagged">Tagged NGNC Only</option>
+          <option value="both">Installation &amp; Troubleshoot</option>
+          <option value="installation">Installation Only</option>
+          <option value="troubleshoot">Troubleshoot Only</option>
+          <option value="unassigned">Auto-Detect Keywords</option>
+          <option value="ignored">Ignored</option>
+        </select>
+        <span id="groupModalCount" style="font-size:12px;color:var(--muted);padding:0 6px;">0 of 0 groups</span>
+        <button id="btnClearGroupFilter">Clear</button>
+      </div>
+
       <table>
         <thead>
           <tr>
-            <th>Group Name</th>
+            <th>WA Group ID</th>
+            <th>Title</th>
+            <th>NGNC Tag / Type</th>
             <th>Members</th>
             <th>Msgs (Relevant)</th>
-            <th>NGNC Tag</th>
+            <th style="text-align:right;">Action</th>
           </tr>
         </thead>
         <tbody id="groupsTableBody"></tbody>
       </table>
+    </div>
+  </div>
+
+  <!-- Staff & Teams Modal (Directory + Activity Report) -->
+  <div id="staffModal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:1100px;">
+      <div class="modal-head">
+        <div>
+          <h3>Staff &amp; Teams</h3>
+          <p style="font-size:11px;color:var(--muted);">NGNC-Engineer WhatsApp directory &amp; group activity attribution</p>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button id="btnStaffTabDir" class="chip active">Directory</button>
+          <button id="btnStaffTabRep" class="chip">Activity Report</button>
+          <button id="btnCloseStaff">Close</button>
+        </div>
+      </div>
+
+      <div id="staffDirPane">
+        <form id="staffForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px;background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:10px;margin-bottom:10px;">
+          <input id="sfName" placeholder="Full name" required style="flex:1.2;min-width:170px;">
+          <input id="sfDesig" placeholder="Designation (e.g. SSE, AM)" style="width:140px;">
+          <input id="sfEmpCode" placeholder="Emp. code (L3T2429)" style="width:150px;">
+          <input id="sfPhone" placeholder="WhatsApp (017...)" required style="width:150px;">
+          <select id="sfTeam" style="min-width:165px;"></select>
+          <button type="submit" id="btnStaffSubmit" class="btn-primary">Add</button>
+          <button type="button" id="btnStaffCancel" class="hidden">Cancel</button>
+        </form>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+          <select id="staffTeamFilter" style="min-width:200px;">
+            <option value="">All teams</option>
+          </select>
+          <input id="staffSearchInput" placeholder="Search name, Emp. code, designation, phone..." style="flex:1;min-width:220px;">
+          <span id="staffShownCount" style="font-size:12px;color:var(--muted);">0 members</span>
+        </div>
+
+        <div id="staffGroupsContainer"></div>
+      </div>
+
+      <div id="staffRepPane" class="hidden">
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+          <span style="font-size:12px;color:var(--muted);">Window:</span>
+          <select id="staffReportDays">
+            <option value="1">Last 1 day</option>
+            <option value="7" selected>Last 7 days</option>
+            <option value="14">Last 14 days</option>
+            <option value="30">Last 30 days</option>
+          </select>
+          <button id="btnRefreshStaffReport" class="btn-primary">Refresh</button>
+        </div>
+        <h4 style="font-size:13px;margin:8px 0 6px;">Who is talking in WhatsApp groups</h4>
+        <table>
+          <thead>
+            <tr><th>Name</th><th>Designation</th><th>Emp. code</th><th>Team</th><th>Messages</th><th>Groups</th><th>Last seen</th></tr>
+          </thead>
+          <tbody id="staffReportBody"></tbody>
+        </table>
+        <div id="staffUnmatchedWrap" class="hidden" style="margin-top:14px;">
+          <h4 style="font-size:13px;margin:8px 0 6px;">Unrecognised senders</h4>
+          <table>
+            <thead><tr><th>WhatsApp / JID</th><th>WA Push Name</th><th>Messages</th><th>Last seen</th><th style="text-align:right;">Quick Add</th></tr></thead>
+            <tbody id="staffUnmatchedBody"></tbody>
+          </table>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -293,6 +393,9 @@
       timer: null,
       qrTimer: null,
       groups: [],
+      staff: [],
+      teams: [],
+      editStaffId: null,
     };
 
     const currentUser = (() => {
@@ -327,6 +430,7 @@
         document.getElementById('kpiUnlinked').textContent = st.unlinked_actionable ?? 0;
         document.getElementById('kpiGroups').textContent = `${st.tagged_groups ?? 0}/${st.total_groups ?? 0}`;
         document.getElementById('grpCount').textContent = st.total_groups ?? 0;
+        document.getElementById('staffCount').textContent = st.active_staff ?? st.total_staff ?? 0;
 
         const pill = document.getElementById('connPill');
         const txt = document.getElementById('connText');
@@ -347,8 +451,9 @@
       const chatJid = document.getElementById('groupFilter').value;
       const hours = document.getElementById('hoursFilter').value;
       const unlinked = document.getElementById('unlinkedOnly').checked ? '1' : '0';
+      const taggedOnly = document.getElementById('taggedOnly').checked ? '1' : '0';
       const q = document.getElementById('searchBox').value.trim();
-      const qs = new URLSearchParams({ domain: state.domain, hours, unlinked, limit: '150' });
+      const qs = new URLSearchParams({ domain: state.domain, hours, unlinked, tagged_only: taggedOnly, limit: '150' });
       if (chatJid) qs.set('chat_jid', chatJid);
       if (q) qs.set('q', q);
 
@@ -383,9 +488,13 @@
           ? `<span class="tag tag-task">Linked: ${esc(m.linked_task_id)}</span>`
           : `<button class="btn-green" onclick="createTaskFromMsg(${m.id}, 'In Progress')">+ Start Task</button>
              <button onclick="createTaskFromMsg(${m.id}, 'Pending')">+ Pending</button>`;
+        const staffBadge = m.staff_name
+          ? ` <span class="tag tag-cat" style="background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.4);color:#6ee7b7;">${esc(m.staff_designation || 'Staff')}${m.staff_emp_code ? ' · ' + esc(m.staff_emp_code) : ''}</span>`
+          : '';
+        const dispName = m.staff_name || m.sender_name || m.sender_phone || 'Member';
         const who = m.direction === 'out'
           ? `You -> ${esc(m.chat_title)}`
-          : `${esc(m.sender_name || m.sender_phone || 'Member')}${m.sender_phone ? ' (' + esc(m.sender_phone) + ')' : ''}`;
+          : `${esc(dispName)}${m.sender_phone ? ' (' + esc(m.sender_phone) + ')' : ''}${staffBadge}`;
         return `
           <article class="msg-card ${esc(m.ngnc_domain)}">
             <div class="msg-head">
@@ -445,6 +554,49 @@
       loadMessages();
     }
 
+    function renderGroupsTable() {
+      const q = (document.getElementById('groupModalSearch').value || '').trim().toLowerCase();
+      const tagF = document.getElementById('groupModalTagFilter').value;
+      const all = state.groups || [];
+      const filtered = all.filter((g) => {
+        if (q) {
+          const hay = `${g.title || ''} ${g.jid || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (tagF === 'ngnc_tagged') {
+          return ['both', 'installation', 'troubleshoot'].includes(g.group_tag);
+        }
+        if (tagF !== 'all' && g.group_tag !== tagF) return false;
+        return true;
+      });
+      document.getElementById('groupModalCount').textContent = `${filtered.length} of ${all.length} groups`;
+      const tbody = document.getElementById('groupsTableBody');
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:18px;">No WhatsApp groups match your filter.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = filtered.map((g) => `
+        <tr>
+          <td><span style="display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:#38bdf8;font-size:11px;font-family:monospace;">${esc(g.jid)}</span></td>
+          <td><strong>${esc(g.title)}</strong></td>
+          <td>
+            <select onchange="tagGroup('${esc(g.jid)}', this.value)">
+              <option value="both" ${g.group_tag === 'both' ? 'selected' : ''}>Installation &amp; Troubleshoot</option>
+              <option value="installation" ${g.group_tag === 'installation' ? 'selected' : ''}>Installation Only</option>
+              <option value="troubleshoot" ${g.group_tag === 'troubleshoot' ? 'selected' : ''}>Troubleshoot Only</option>
+              <option value="unassigned" ${g.group_tag === 'unassigned' ? 'selected' : ''}>Auto-Detect Keywords</option>
+              <option value="ignored" ${g.group_tag === 'ignored' ? 'selected' : ''}>Ignore Group</option>
+            </select>
+          </td>
+          <td>${g.participants_count || 0}</td>
+          <td>${g.total_messages || 0} (<span style="color:#38bdf8;">${g.relevant_messages || 0}</span>)</td>
+          <td style="text-align:right;">
+            <button class="btn-danger" onclick="deleteGroup('${esc(g.jid)}', '${esc(g.title)}')">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
     async function loadGroups(refresh = false) {
       const res = await fetch(`/api/whatsapp/groups?refresh=${refresh ? '1' : '0'}`);
       const data = await res.json();
@@ -458,24 +610,50 @@
         .map((g) => `<option value="${esc(g.jid)}">${esc(g.title)} [${esc(g.group_tag)}]</option>`)
         .join('');
       sel.value = cur;
+      renderGroupsTable();
+    }
 
-      const tbody = document.getElementById('groupsTableBody');
-      tbody.innerHTML = state.groups.map((g) => `
-        <tr>
-          <td><strong>${esc(g.title)}</strong><div style="font-size:10px;color:var(--muted);">${esc(g.jid)}</div></td>
-          <td>${g.participants_count || 0}</td>
-          <td>${g.total_messages || 0} (<span style="color:#38bdf8;">${g.relevant_messages || 0}</span>)</td>
-          <td>
-            <select onchange="tagGroup('${esc(g.jid)}', this.value)">
-              <option value="both" ${g.group_tag === 'both' ? 'selected' : ''}>Installation &amp; Troubleshoot</option>
-              <option value="installation" ${g.group_tag === 'installation' ? 'selected' : ''}>Installation Only</option>
-              <option value="troubleshoot" ${g.group_tag === 'troubleshoot' ? 'selected' : ''}>Troubleshoot Only</option>
-              <option value="unassigned" ${g.group_tag === 'unassigned' ? 'selected' : ''}>Auto-Detect Keywords</option>
-              <option value="ignored" ${g.group_tag === 'ignored' ? 'selected' : ''}>Ignore Group</option>
-            </select>
-          </td>
-        </tr>
-      `).join('');
+    async function addGroup() {
+      const jidInput = document.getElementById('newGroupJid');
+      const titleInput = document.getElementById('newGroupTitle');
+      const tagSelect = document.getElementById('newGroupTag');
+      const jid = jidInput.value.trim();
+      const title = titleInput.value.trim();
+      const group_tag = tagSelect.value;
+      if (!jid) {
+        showToast('Enter a WA Group ID (e.g. 120363227435886041@g.us)', true);
+        return;
+      }
+      const res = await fetch('/api/whatsapp/groups/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jid, title, group_tag }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.message || 'Failed to add group', true);
+        return;
+      }
+      jidInput.value = '';
+      titleInput.value = '';
+      showToast(`Added group "${data.title || data.jid}" (${data.group_tag})`);
+      await loadGroups(false);
+      await loadMessages();
+      await loadStatus();
+    }
+
+    async function deleteGroup(jid, title) {
+      if (!confirm(`Remove WhatsApp group "${title || jid}" (${jid}) from NGNC Dashboard?`)) return;
+      const res = await fetch(`/api/whatsapp/groups/${encodeURIComponent(jid)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.message || 'Delete failed', true);
+        return;
+      }
+      showToast(`Deleted group "${title || jid}"`);
+      await loadGroups(false);
+      await loadMessages();
+      await loadStatus();
     }
 
     async function tagGroup(jid, group_tag) {
@@ -493,15 +671,21 @@
     }
 
     async function pollQr() {
+      const wrap = document.getElementById('qrImageWrap');
+      const empty = document.getElementById('qrEmptyMsg');
       try {
         const res = await fetch('/api/whatsapp/qr');
         const data = await res.json();
-        const wrap = document.getElementById('qrImageWrap');
-        const empty = document.getElementById('qrEmptyMsg');
+        if (!res.ok) {
+          wrap.classList.add('hidden');
+          empty.classList.remove('hidden');
+          empty.textContent = data.message || data.error || `Error (${res.status})`;
+          return;
+        }
         if (data.status === 'connected') {
           wrap.classList.add('hidden');
           empty.classList.remove('hidden');
-          empty.textContent = 'WhatsApp Web is connected and receiving live messages!';
+          empty.textContent = `WhatsApp Web is connected${data.phone ? ' (+' + data.phone + ')' : ''} and receiving live messages!`;
           loadStatus();
           return;
         }
@@ -509,8 +693,47 @@
           document.getElementById('qrImage').src = data.qr;
           wrap.classList.remove('hidden');
           empty.classList.add('hidden');
+          return;
         }
-      } catch (_) {}
+        wrap.classList.add('hidden');
+        empty.classList.remove('hidden');
+        if (data.lastError) {
+          empty.textContent = `WhatsApp connection notice: ${data.lastError}. Retrying...`;
+        } else if (data.status === 'connecting') {
+          empty.textContent = 'Generating WhatsApp QR code... please wait a moment.';
+        } else {
+          empty.textContent = 'Click "Connect / Generate QR" to pair WhatsApp Web.';
+        }
+      } catch (err) {
+        wrap.classList.add('hidden');
+        empty.classList.remove('hidden');
+        empty.textContent = `Bridge check failed: ${err.message || err}`;
+      }
+    }
+
+    async function triggerWaConnect() {
+      const empty = document.getElementById('qrEmptyMsg');
+      document.getElementById('qrImageWrap').classList.add('hidden');
+      empty.classList.remove('hidden');
+      empty.textContent = 'Generating WhatsApp QR code...';
+      try {
+        const res = await fetch('/api/whatsapp/connect', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          const msg = data.message || data.error || `Connect failed (${res.status})`;
+          empty.textContent = msg;
+          showToast(msg, true);
+          return;
+        }
+        setTimeout(pollQr, 900);
+        setTimeout(pollQr, 2200);
+        setTimeout(pollQr, 4000);
+        loadStatus();
+      } catch (err) {
+        const msg = err.message || 'Failed to contact WhatsApp bridge';
+        empty.textContent = msg;
+        showToast(msg, true);
+      }
     }
 
     document.querySelectorAll('.chip[data-domain]').forEach((btn) => {
@@ -522,9 +745,25 @@
       });
     });
 
+    const savedTaggedOnly = localStorage.getItem('wa_tagged_only');
+    if (savedTaggedOnly !== null) {
+      document.getElementById('taggedOnly').checked = savedTaggedOnly === '1';
+    }
+    document.getElementById('taggedOnly').addEventListener('change', (e) => {
+      localStorage.setItem('wa_tagged_only', e.target.checked ? '1' : '0');
+      loadMessages();
+    });
     document.getElementById('groupFilter').addEventListener('change', loadMessages);
     document.getElementById('hoursFilter').addEventListener('change', loadMessages);
     document.getElementById('unlinkedOnly').addEventListener('change', loadMessages);
+    document.getElementById('btnAddGroup').addEventListener('click', addGroup);
+    document.getElementById('groupModalSearch').addEventListener('input', renderGroupsTable);
+    document.getElementById('groupModalTagFilter').addEventListener('change', renderGroupsTable);
+    document.getElementById('btnClearGroupFilter').addEventListener('click', () => {
+      document.getElementById('groupModalSearch').value = '';
+      document.getElementById('groupModalTagFilter').value = 'all';
+      renderGroupsTable();
+    });
     document.getElementById('searchBox').addEventListener('input', () => {
       clearTimeout(state._s);
       state._s = setTimeout(loadMessages, 250);
@@ -543,23 +782,25 @@
       e.target.className = state.live ? 'btn-green' : '';
     });
 
-    document.getElementById('btnQrModal').addEventListener('click', () => {
+    document.getElementById('btnQrModal').addEventListener('click', async () => {
       document.getElementById('qrModal').classList.remove('hidden');
-      pollQr();
+      await pollQr();
+      try {
+        const sr = await fetch('/api/whatsapp/status');
+        const sd = sr.ok ? await sr.json() : {};
+        const st = sd?.bridge?.status || 'disconnected';
+        if (st !== 'connected' && !sd?.bridge?.qrAvailable) {
+          triggerWaConnect();
+        }
+      } catch (_) {}
       clearInterval(state.qrTimer);
-      state.qrTimer = setInterval(pollQr, 3000);
+      state.qrTimer = setInterval(pollQr, 2500);
     });
     document.getElementById('btnCloseQr').addEventListener('click', () => {
       document.getElementById('qrModal').classList.add('hidden');
       clearInterval(state.qrTimer);
     });
-    document.getElementById('btnStartConnect').addEventListener('click', async () => {
-      document.getElementById('qrEmptyMsg').textContent = 'Generating WhatsApp QR code...';
-      await fetch('/api/whatsapp/connect', { method: 'POST' });
-      setTimeout(pollQr, 1200);
-      setTimeout(pollQr, 3000);
-      loadStatus();
-    });
+    document.getElementById('btnStartConnect').addEventListener('click', triggerWaConnect);
     document.getElementById('btnDisconnectSession').addEventListener('click', async () => {
       await fetch('/api/whatsapp/disconnect', { method: 'POST' });
       loadStatus();
@@ -582,6 +823,251 @@
     document.getElementById('btnCloseGroups').addEventListener('click', () => {
       document.getElementById('groupsModal').classList.add('hidden');
     });
+
+    async function loadStaff() {
+      const res = await fetch('/api/whatsapp/staff');
+      if (!res.ok) return;
+      const data = await res.json();
+      state.teams = data.teams || [];
+      state.staff = data.staff || [];
+
+      const sfTeam = document.getElementById('sfTeam');
+      const curSf = sfTeam.value || 'ngnc_engineer';
+      sfTeam.innerHTML = state.teams.map((t) => `<option value="${esc(t.slug)}">${esc(t.name)}</option>`).join('');
+      if ([...sfTeam.options].some((o) => o.value === curSf)) sfTeam.value = curSf;
+
+      const fSel = document.getElementById('staffTeamFilter');
+      const curF = fSel.value;
+      fSel.innerHTML = `<option value="">All teams (${state.staff.length})</option>` + state.teams
+        .map((t) => `<option value="${esc(t.slug)}">${esc(t.name)} (${t.total_count})</option>`)
+        .join('');
+      fSel.value = curF;
+
+      renderStaffDirectory();
+    }
+
+    function renderStaffDirectory() {
+      const teamF = document.getElementById('staffTeamFilter').value;
+      const q = (document.getElementById('staffSearchInput').value || '').trim().toLowerCase();
+      const filtered = (state.staff || []).filter((s) => {
+        if (teamF && s.team_slug !== teamF) return false;
+        if (q) {
+          const hay = `${s.name || ''} ${s.designation || ''} ${s.employee_code || ''} ${s.phone || ''} ${s.phone_digits || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      document.getElementById('staffShownCount').textContent = `${filtered.length} of ${state.staff.length} members`;
+
+      const container = document.getElementById('staffGroupsContainer');
+      if (!filtered.length) {
+        container.innerHTML = `<div style="text-align:center;color:var(--muted);padding:18px;">No staff members match this filter.</div>`;
+        return;
+      }
+      const grouped = new Map();
+      for (const s of filtered) {
+        const k = s.team_name || s.team_slug || 'Other';
+        if (!grouped.has(k)) grouped.set(k, []);
+        grouped.get(k).push(s);
+      }
+      let html = '';
+      for (const [teamName, members] of grouped.entries()) {
+        html += `
+          <div style="margin-bottom:16px;">
+            <div style="font-size:13px;font-weight:700;margin:6px 0 8px;color:#f8fafc;">
+              ${esc(teamName)} <span style="color:var(--muted);font-weight:500;">(${members.length})</span>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Designation</th>
+                  <th>Emp. code</th>
+                  <th>WhatsApp</th>
+                  <th>Status</th>
+                  <th style="text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${members.map((s) => `
+                  <tr style="opacity:${s.is_active ? '1' : '0.5'};">
+                    <td><strong>${esc(s.name)}</strong></td>
+                    <td>${esc(s.designation || '-')}</td>
+                    <td><span style="display:inline-block;padding:2px 7px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.28);color:#38bdf8;font-size:11px;font-family:monospace;">${esc(s.employee_code || '-')}</span></td>
+                    <td><span style="display:inline-block;padding:2px 7px;border-radius:999px;background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.25);color:#cbd5e1;font-size:11px;font-family:monospace;">${esc(s.phone_digits)}</span></td>
+                    <td>
+                      <span class="tag" style="${s.is_active ? 'background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.4);color:#34d399;' : 'background:rgba(148,163,184,0.15);border:1px solid rgba(148,163,184,0.35);color:#94a3b8;'}">
+                        ${s.is_active ? 'active' : 'inactive'}
+                      </span>
+                    </td>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <button class="btn-primary" onclick="editStaffMember(${s.id})">Edit</button>
+                      <button class="${s.is_active ? 'btn-amber' : 'btn-green'}" onclick="toggleStaffActive(${s.id}, ${s.is_active ? 'false' : 'true'})">${s.is_active ? 'Deactivate' : 'Activate'}</button>
+                      <button class="btn-danger" onclick="deleteStaffMember(${s.id}, '${esc(s.name)}')">Delete</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+      container.innerHTML = html;
+    }
+
+    function resetStaffForm() {
+      state.editStaffId = null;
+      document.getElementById('sfName').value = '';
+      document.getElementById('sfDesig').value = '';
+      document.getElementById('sfEmpCode').value = '';
+      document.getElementById('sfPhone').value = '';
+      document.getElementById('btnStaffSubmit').textContent = 'Add';
+      document.getElementById('btnStaffCancel').classList.add('hidden');
+    }
+
+    function editStaffMember(id) {
+      const s = (state.staff || []).find((x) => x.id === id);
+      if (!s) return;
+      state.editStaffId = id;
+      document.getElementById('sfName').value = s.name || '';
+      document.getElementById('sfDesig').value = s.designation || '';
+      document.getElementById('sfEmpCode').value = s.employee_code || '';
+      document.getElementById('sfPhone').value = s.phone || s.phone_digits || '';
+      document.getElementById('sfTeam').value = s.team_slug || 'ngnc_engineer';
+      document.getElementById('btnStaffSubmit').textContent = 'Save';
+      document.getElementById('btnStaffCancel').classList.remove('hidden');
+      document.getElementById('btnStaffTabDir').click();
+      document.getElementById('sfName').focus();
+    }
+
+    async function toggleStaffActive(id, newActive) {
+      const res = await fetch(`/api/whatsapp/staff/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: newActive }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        showToast(d.message || 'Status update failed', true);
+        return;
+      }
+      showToast(`${d.member.name} marked ${newActive ? 'active' : 'inactive'}`);
+      await loadStaff();
+      await loadStatus();
+    }
+
+    async function deleteStaffMember(id, name) {
+      if (!confirm(`Remove "${name}" from Staff & Teams directory?`)) return;
+      const res = await fetch(`/api/whatsapp/staff/${id}`, { method: 'DELETE' });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        showToast(d.message || 'Delete failed', true);
+        return;
+      }
+      if (state.editStaffId === id) resetStaffForm();
+      showToast(`Deleted "${name}"`);
+      await loadStaff();
+      await loadStatus();
+    }
+
+    function prefillStaffAdd(phone, name) {
+      document.getElementById('btnStaffTabDir').click();
+      resetStaffForm();
+      document.getElementById('sfPhone').value = phone || '';
+      document.getElementById('sfName').value = name || '';
+      document.getElementById('sfName').focus();
+    }
+
+    async function loadStaffReport() {
+      const days = document.getElementById('staffReportDays').value || '7';
+      const res = await fetch(`/api/whatsapp/staff/report?days=${days}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const act = data.activity || [];
+      document.getElementById('staffReportBody').innerHTML = act.length
+        ? act.map((a) => `
+          <tr>
+            <td><strong>${esc(a.name)}</strong></td>
+            <td>${esc(a.designation || '-')}</td>
+            <td><code>${esc(a.employee_code || '-')}</code></td>
+            <td>${esc(a.team_name || '-')}</td>
+            <td><strong>${a.messages}</strong></td>
+            <td>${a.groups_active_in}</td>
+            <td style="font-size:11px;color:var(--muted);">${esc(a.last_message_at || '-')}</td>
+          </tr>
+        `).join('')
+        : `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">No attributed messages from directory members in last ${days} day(s).</td></tr>`;
+
+      const unm = data.unmatched || [];
+      const uWrap = document.getElementById('staffUnmatchedWrap');
+      if (unm.length) {
+        uWrap.classList.remove('hidden');
+        document.getElementById('staffUnmatchedBody').innerHTML = unm.map((u) => `
+          <tr>
+            <td><code>${esc(u.sender_id)}</code></td>
+            <td>${esc(u.sender_name || '-')}</td>
+            <td>${u.messages}</td>
+            <td style="font-size:11px;color:var(--muted);">${esc(u.last_seen || '-')}</td>
+            <td style="text-align:right;"><button class="btn-green" onclick="prefillStaffAdd('${esc(u.sender_id)}', '${esc(u.sender_name || '')}')">+ Add to Staff</button></td>
+          </tr>
+        `).join('');
+      } else {
+        uWrap.classList.add('hidden');
+      }
+    }
+
+    document.getElementById('btnStaffModal').addEventListener('click', () => {
+      document.getElementById('staffModal').classList.remove('hidden');
+      loadStaff();
+    });
+    document.getElementById('btnCloseStaff').addEventListener('click', () => {
+      document.getElementById('staffModal').classList.add('hidden');
+    });
+    document.getElementById('btnStaffTabDir').addEventListener('click', () => {
+      document.getElementById('btnStaffTabDir').classList.add('active');
+      document.getElementById('btnStaffTabRep').classList.remove('active');
+      document.getElementById('staffDirPane').classList.remove('hidden');
+      document.getElementById('staffRepPane').classList.add('hidden');
+    });
+    document.getElementById('btnStaffTabRep').addEventListener('click', () => {
+      document.getElementById('btnStaffTabRep').classList.add('active');
+      document.getElementById('btnStaffTabDir').classList.remove('active');
+      document.getElementById('staffRepPane').classList.remove('hidden');
+      document.getElementById('staffDirPane').classList.add('hidden');
+      loadStaffReport();
+    });
+    document.getElementById('staffForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        name: document.getElementById('sfName').value.trim(),
+        designation: document.getElementById('sfDesig').value.trim(),
+        employee_code: document.getElementById('sfEmpCode').value.trim(),
+        phone: document.getElementById('sfPhone').value.trim(),
+        team_slug: document.getElementById('sfTeam').value || 'ngnc_engineer',
+      };
+      const url = state.editStaffId ? `/api/whatsapp/staff/${state.editStaffId}` : '/api/whatsapp/staff';
+      const method = state.editStaffId ? 'PATCH' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        showToast(d.message || 'Save failed', true);
+        return;
+      }
+      showToast(state.editStaffId ? `Updated "${d.member.name}"` : `Added "${d.member.name}"`);
+      resetStaffForm();
+      await loadStaff();
+      await loadStatus();
+      loadMessages();
+    });
+    document.getElementById('btnStaffCancel').addEventListener('click', resetStaffForm);
+    document.getElementById('staffTeamFilter').addEventListener('change', renderStaffDirectory);
+    document.getElementById('staffSearchInput').addEventListener('input', renderStaffDirectory);
+    document.getElementById('staffReportDays').addEventListener('change', loadStaffReport);
+    document.getElementById('btnRefreshStaffReport').addEventListener('click', loadStaffReport);
 
     (async () => {
       await loadStatus();

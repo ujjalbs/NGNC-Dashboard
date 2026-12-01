@@ -3254,6 +3254,84 @@ def wa_tag_group():
     return jsonify({"ok": True, **res})
 
 
+@app.route("/api/whatsapp/groups/add", methods=["POST"])
+def wa_add_group():
+    data = request.json or {}
+    jid = (data.get("jid") or data.get("wa_group_id") or "").strip()
+    title = (data.get("title") or "").strip()
+    tag = (data.get("group_tag") or "both").strip()
+    if not jid:
+        return jsonify({"ok": False, "message": "WA Group ID (JID) is required."}), 400
+    if "@" not in jid:
+        jid = f"{jid}@g.us"
+    res = database.db_set_wa_group_tag(jid, tag, title=(title or jid))
+    database.db_reclassify_wa_group_messages(jid, whatsapp_classifier.classify_whatsapp_message)
+    return jsonify({"ok": True, **res, "title": title or jid}), 201
+
+
+@app.route("/api/whatsapp/groups/<path:jid>", methods=["DELETE"])
+def wa_delete_group(jid):
+    clean_jid = (jid or "").strip()
+    if not clean_jid:
+        return jsonify({"ok": False, "message": "Group JID required."}), 400
+    deleted = database.db_delete_wa_group(clean_jid)
+    return jsonify({"ok": True, "deleted": bool(deleted), "jid": clean_jid})
+
+
+@app.route("/api/whatsapp/staff", methods=["GET", "POST"])
+def wa_staff_collection():
+    if request.method == "GET":
+        team_slug = (request.args.get("team") or "").strip()
+        active_only = request.args.get("active_only", "0") == "1"
+        search = (request.args.get("q") or "").strip()
+        teams = database.db_get_wa_teams()
+        staff = database.db_get_wa_staff(team_slug=team_slug, active_only=active_only, search=search)
+        return jsonify({"ok": True, "teams": teams, "staff": staff})
+
+    data = request.json or {}
+    try:
+        member = database.db_create_wa_staff(
+            name=data.get("name"),
+            phone=data.get("phone"),
+            designation=data.get("designation", ""),
+            employee_code=data.get("employee_code", ""),
+            team_slug=data.get("team_slug") or "ngnc_engineer",
+            notes=data.get("notes", ""),
+        )
+        return jsonify({"ok": True, "member": member}), 201
+    except KeyError:
+        return jsonify({"ok": False, "message": "That WhatsApp number is already assigned to another staff member."}), 409
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+
+
+@app.route("/api/whatsapp/staff/<int:staff_id>", methods=["PATCH", "DELETE"])
+def wa_staff_item(staff_id):
+    if request.method == "DELETE":
+        deleted = database.db_delete_wa_staff(staff_id)
+        if not deleted:
+            return jsonify({"ok": False, "message": "Staff member not found."}), 404
+        return jsonify({"ok": True, "deleted": True, "id": staff_id})
+
+    data = request.json or {}
+    try:
+        updated = database.db_update_wa_staff(staff_id, data)
+        if not updated:
+            return jsonify({"ok": False, "message": "Staff member not found."}), 404
+        return jsonify({"ok": True, "member": updated})
+    except KeyError:
+        return jsonify({"ok": False, "message": "That WhatsApp number is already assigned to another staff member."}), 409
+    except ValueError as exc:
+        return jsonify({"ok": False, "message": str(exc)}), 400
+
+
+@app.route("/api/whatsapp/staff/report", methods=["GET"])
+def wa_staff_report():
+    days = int(request.args.get("days") or 7)
+    rep = database.db_get_wa_staff_report(days=days)
+    return jsonify({"ok": True, **rep})
+
+
 @app.route("/api/whatsapp/sync", methods=["POST"])
 def wa_sync():
     try:
@@ -3275,6 +3353,7 @@ def wa_messages():
     search = (request.args.get("q") or "").strip()
     hours = int(request.args.get("hours") or 72)
     unlinked = request.args.get("unlinked", "0") == "1"
+    tagged_only = request.args.get("tagged_only", "0") == "1"
     limit = int(request.args.get("limit") or 150)
 
     msgs = database.db_get_wa_messages(
@@ -3284,6 +3363,7 @@ def wa_messages():
         search=search,
         hours=hours,
         only_unlinked=unlinked,
+        tagged_only=tagged_only,
         limit=limit,
     )
     stats = database.db_get_wa_stats()

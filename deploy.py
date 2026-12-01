@@ -188,8 +188,21 @@ def main():
             
             run_remote_command(ssh, f"chmod +x {remote_dir}/start.sh")
             
-            print("Executing start.sh...")
-            run_remote_command(ssh, f"{remote_dir}/start.sh")
+            # Pre-flight validation BEFORE stopping any running service (guarantees zero downtime on syntax/DB errors)
+            print("Running pre-flight syntax & database init check on remote host...")
+            chk_code, _ = run_remote_command(
+                ssh,
+                f"cd {remote_dir} && python3 -m py_compile app.py database.py whatsapp_classifier.py && python3 -c \"import database; database.init_db()\"",
+            )
+            if chk_code != 0:
+                print("\nABORTING restart: pre-flight validation failed. Existing services remain untouched!")
+                sys.exit(1)
+
+            print("Executing start.sh (detached)...")
+            run_remote_command(
+                ssh,
+                f"nohup {remote_dir}/start.sh </dev/null >{remote_dir}/start.log 2>&1 & sleep 6; cat {remote_dir}/start.log || true",
+            )
             
             # Reconnect SSH if closed during service restart
             try:

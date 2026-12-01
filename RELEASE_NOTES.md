@@ -2,6 +2,44 @@
 
 ---
 
+## v1.10.2 (2026-12-01) — Live WhatsApp Web QR Pairing Fix & 1-Click Connect Diagnostics
+
+### Bug Fixes
+- **Fixed Baileys `405 Connection Failure` Preventing QR Generation (`whatsapp-bridge/server.js`)**:
+  - Updated `connectWhatsApp()` to resolve the live WhatsApp Web client version via `fetchLatestWaWebVersion()` (`2.3000.1056685290`) with fallback to `fetchLatestBaileysVersion()`, replacing the stale GitHub-list version (`2.3000.1043857760`) that WhatsApp servers rejected before emitting a QR code.
+  - Added Baileys stability timeouts (`connectTimeoutMs: 60s`, `defaultQueryTimeoutMs: 120s`, `keepAliveIntervalMs: 25s`, `retryRequestDelayMs: 1s`) and exposed `lastError` / `phone` in `GET /qr`.
+- **Upgraded 1-Click Connect / QR UX (`static/whatsapp/index.html`)**:
+  - Clicking **Connect / QR** now automatically triggers `/api/whatsapp/connect` when disconnected/no active QR is ready, polls `/api/whatsapp/qr` every 2.5s, and surfaces clear status/error diagnostics in the modal instead of failing silently.
+- **Versioned Artifacts (`v1.10.2`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.2.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.2.apk`
+
+---
+
+## v1.10.1 (2026-12-01) — Pre-Seeded Link3 NGNC WhatsApp Groups, Group Manager & Staff & Teams (NGNC-Engineer)
+
+### Highlights
+- **Pre-Seeded Marked NGNC WhatsApp Groups (from `WhatsApp Autopilot`)**:
+  - Verified exact Group JIDs against `isp_automation_prod.dump` and pre-seeded them automatically into `whatsapp_ops.db`:
+    - `SAT & NGNC` (`120363047149123050@g.us`) → `both` (**Installation & Troubleshoot**)
+    - `NGNC(B2B,Infra)Troubleshooting` (`120363211529202689@g.us`) → `troubleshoot` (**Troubleshoot Only**)
+    - `NGNC(B2B,Infra)Installation` (`120363227435886041@g.us`) → `installation` (**Installation Only**)
+- **Pre-Seeded Staff & Teams — NGNC-Engineer (16) Directory (`static/whatsapp/index.html`, `app.py`, `database.py`)**:
+  - Added `wa_staff_teams` and `wa_staff` SQLite tables in `whatsapp_ops.db` with BD WhatsApp number normalization (`017...` / `+880...` → canonical `880...` digits & JID).
+  - Pre-seeded all **16 NGNC-Engineer** members (`Name`, `Designation`, `Emp. code`, `WhatsApp`, `Status: active`) imported from `isp_automation_prod.dump` (`Alamgir Hossen` through `Shahid Sarwar Sajeeb`).
+  - Added `/api/whatsapp/staff`, `/api/whatsapp/staff/<id>` (`PATCH`/`DELETE`), and `/api/whatsapp/staff/report` endpoints plus automatic sender attribution on the live WhatsApp Ops inbox (`Name (Designation · Emp. code)`).
+  - Added full **Staff & Teams** modal under WhatsApp Ops (`Directory` with Add/Edit/Deactivate/Delete per member grouped by team, and `Activity Report` tab with unrecognised sender quick-add).
+- **WhatsApp Groups Manager Enhancements**:
+  - Added **Add Group bar** (`WA Group ID`, `Title`, `NGNC Tag`, `Add` -> `POST /api/whatsapp/groups/add`), **Search & Tag Filter** (`X of Y groups`), and per-row **Delete** action (`DELETE /api/whatsapp/groups/<jid>`).
+  - Enabled **Tagged NGNC Groups Only** filtering across Web UI, Desktop (`NGNC Only` / `All Groups`), and Android (`versionCode = 11001`).
+- **Deployment Hardening (`database.py`, `deploy.py`)**:
+  - Made Gunicorn multi-worker group/staff seeding race-safe (`INSERT OR IGNORE`) and added pre-flight syntax & DB checks in `deploy.py` before restarting remote services.
+- **Versioned Artifacts (`v1.10.1`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.1.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.1.apk`
+
+---
+
 ## v1.10.0 (2026-12-01) — NGNC WhatsApp Installation & Troubleshoot Module (WhatsApp Autopilot Integration)
 
 ### Highlights

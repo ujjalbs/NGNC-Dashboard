@@ -3,6 +3,25 @@
 All notable changes to **NGNC-Dashboard** are documented in this file.
 Format follows Semantic Versioning (`MAJOR.MINOR.PATCH`), synchronized with `VERSION`, `RELEASE_NOTES.md`, and `C:\Users\ujjal.biswas\.gemini\config\skills\ngnc-dashboard\SKILL.md`.
 
+## [1.10.2] - 2026-12-01
+### Fixed
+- **WhatsApp Bridge (`whatsapp-bridge/server.js`)**: Resolved live WhatsApp Web protocol version via `fetchLatestWaWebVersion()` (with fallback and `WA_VERSION` override) plus Baileys connection timeouts (`60s` connect / `120s` query / `25s` keepalive), eliminating the `405 Connection Failure` that prevented QR code generation.
+- **QR Pairing Modal (`static/whatsapp/index.html`)**: Auto-initiates pairing when opening **Connect / QR** while disconnected, surfaces `lastError` / HTTP auth errors cleanly, and bumps companion APK/EXE builds (`v1.10.2`, `versionCode = 11002`).
+
+## [1.10.1] - 2026-12-01
+### Added
+- Pre-seeded Link3 NGNC WhatsApp groups from `WhatsApp Autopilot` (`isp_automation_prod.dump`) in `database.py`:
+  - `120363047149123050@g.us` (`SAT & NGNC`, tag `both`)
+  - `120363211529202689@g.us` (`NGNC(B2B,Infra)Troubleshooting`, tag `troubleshoot`)
+  - `120363227435886041@g.us` (`NGNC(B2B,Infra)Installation`, tag `installation`)
+- Added **Staff & Teams (NGNC-Engineer 16)** directory & WhatsApp activity reporting under `/whatsapp/`:
+  - `wa_staff_teams` & `wa_staff` tables in `whatsapp_ops.db` with canonical BD WhatsApp phone normalization (`880...` digits & JID) and pre-seeded 16 NGNC Engineers (`Alamgir Hossen` through `Shahid Sarwar Sajeeb`).
+  - `/api/whatsapp/staff`, `/api/whatsapp/staff/<id>` (`PATCH`/`DELETE`), and `/api/whatsapp/staff/report` REST APIs + automatic inbox sender attribution.
+  - Web modal (`Staff & Teams`) with **Directory** (Add/Edit/Deactivate/Delete grouped by team) and **Activity Report** tab.
+- Added `POST /api/whatsapp/groups/add`, `DELETE /api/whatsapp/groups/<path:jid>`, and `tagged_only` filtering on `GET /api/whatsapp/messages` (`app.py`, `database.py`).
+- Upgraded Web UI **WhatsApp Groups** modal (`static/whatsapp/index.html`), Desktop `WhatsApp` tab (`NGNC Only` / `All Groups`), and Android `ApiClient.kt` (`versionCode = 11001`).
+- Hardened concurrent Gunicorn worker seeding (`INSERT OR IGNORE`) in `database.py` and added pre-flight syntax/DB checks in `deploy.py`.
+
 ## [1.10.0] - 2026-12-01
 ### Added
 - **Integrated NGNC WhatsApp Operations Module** (derived from `D:\AI-Projects\WhatsApp Autopilot`):

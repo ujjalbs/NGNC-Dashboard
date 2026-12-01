@@ -618,11 +618,12 @@ class ApiClient:
             raise RuntimeError(f"WhatsApp status error ({r.status_code})")
         return self._safe_json(r)
 
-    def get_whatsapp_messages(self, domain="relevant", search="", hours=72, only_unlinked=False, limit=60):
+    def get_whatsapp_messages(self, domain="relevant", search="", hours=72, only_unlinked=False, tagged_only=True, limit=60):
         params = {
             "domain": domain,
             "hours": str(hours),
             "unlinked": "1" if only_unlinked else "0",
+            "tagged_only": "1" if tagged_only else "0",
             "limit": str(limit),
         }
         if search:
@@ -666,6 +667,7 @@ class NGNCDesktopApp(ctk.CTk):
         self.wa_status_data = None
         self.wa_messages = []
         self._wa_domain_filter = "relevant"
+        self._wa_tagged_only = True
         self.active_break = None
         self._break_extra_sec = 0
         self._selected_supervisor_eng = None
@@ -1934,6 +1936,19 @@ class NGNCDesktopApp(ctk.CTk):
             b.pack(side="left", padx=2)
             self.wa_filter_btns[dkey] = b
 
+        self.wa_tagged_btn = ctk.CTkButton(
+            frow,
+            text="NGNC Only",
+            height=25,
+            width=74,
+            font=ctk.CTkFont(size=10, weight="bold"),
+            fg_color="#059669",
+            hover_color="#047857",
+            text_color="#ffffff",
+            command=self._toggle_wa_tagged_only,
+        )
+        self.wa_tagged_btn.pack(side="right", padx=2)
+
         self.wa_search_entry = ctk.CTkEntry(self.tab_wa, height=28, placeholder_text="Search CR#, ID, OLT, VLAN, group...")
         self.wa_search_entry.pack(fill="x", pady=(2, 6))
         self.wa_search_entry.bind("<Return>", lambda _e: self._refresh_all())
@@ -1946,6 +1961,14 @@ class NGNCDesktopApp(ctk.CTk):
         self._wa_domain_filter = domain_key
         for k, b in self.wa_filter_btns.items():
             b.configure(fg_color="#0284c7" if k == domain_key else "#1e293b")
+        self._refresh_all()
+
+    def _toggle_wa_tagged_only(self):
+        self._wa_tagged_only = not self._wa_tagged_only
+        self.wa_tagged_btn.configure(
+            text="NGNC Only" if self._wa_tagged_only else "All Groups",
+            fg_color="#059669" if self._wa_tagged_only else "#475569",
+        )
         self._refresh_all()
 
     def _create_task_from_wa(self, msg_id):
@@ -2218,7 +2241,9 @@ class NGNCDesktopApp(ctk.CTk):
             wa_msgs = None
             try:
                 wa_stat = self.api.get_whatsapp_status()
-                wa_msgs = self.api.get_whatsapp_messages(domain=self._wa_domain_filter, limit=60)
+                wa_msgs = self.api.get_whatsapp_messages(
+                    domain=self._wa_domain_filter, tagged_only=self._wa_tagged_only, limit=60
+                )
             except UnauthorizedError:
                 raise
             except Exception:

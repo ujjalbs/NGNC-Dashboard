@@ -2616,6 +2616,110 @@ def db_delete_ncss_task(task_id):
 # ------------------------------------------------------------------
 # WhatsApp Operations Module (whatsapp_ops.db)
 # ------------------------------------------------------------------
+DEFAULT_NGNC_WA_GROUPS = (
+    ("120363047149123050@g.us", "SAT & NGNC", "both"),
+    ("120363211529202689@g.us", "NGNC(B2B,Infra)Troubleshooting", "troubleshoot"),
+    ("120363227435886041@g.us", "NGNC(B2B,Infra)Installation", "installation"),
+)
+
+
+def _seed_default_ngnc_wa_groups_conn(conn):
+    """One-time seed of link3 NGNC WhatsApp groups imported from WhatsApp Autopilot."""
+    seeded = conn.execute(
+        "SELECT value FROM wa_settings WHERE key = 'default_ngnc_groups_seeded_v1'"
+    ).fetchone()
+    if seeded and seeded["value"] == "1":
+        return
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    for jid, title, tag in DEFAULT_NGNC_WA_GROUPS:
+        cur = conn.execute("SELECT jid, group_tag FROM wa_groups WHERE jid = ?", (jid,)).fetchone()
+        if not cur:
+            conn.execute(
+                """INSERT OR IGNORE INTO wa_groups (jid, title, group_tag, auto_track, participants_count, updated_at)
+                   VALUES (?, ?, ?, 1, 0, ?)""",
+                (jid, title, tag, now_str),
+            )
+        elif (cur["group_tag"] or "unassigned") == "unassigned":
+            conn.execute(
+                "UPDATE wa_groups SET title = ?, group_tag = ?, updated_at = ? WHERE jid = ?",
+                (title, tag, now_str, jid),
+            )
+    conn.execute(
+        "INSERT OR REPLACE INTO wa_settings (key, value) VALUES ('default_ngnc_groups_seeded_v1', '1')"
+    )
+
+
+DEFAULT_WA_STAFF_TEAMS = (
+    ("ngnc_engineer", "NGNC-Engineer", 10),
+    ("bnoc_engineer", "BNOC-Engineer", 20),
+    ("sales", "Sales and Marketing", 30),
+    ("management", "Management", 40),
+    ("service_agent", "Service Agent", 50),
+)
+
+DEFAULT_NGNC_WA_STAFF = (
+    ("Alamgir Hossen", "SSE", "L3T2429", "01713073250"),
+    ("Arifur Rahman Mojumder", "M", "L3T1932", "01787667063"),
+    ("Ashiqur Rahman Mozumder", "SSE", "L3T2482", "01335159232"),
+    ("Ayan Sarkar", "SSE", "L3T2579", "01787667184"),
+    ("Badal Chandra Ghosh", "M", "L3T564", "01787667076"),
+    ("Belayet Hossain", "DM", "L3T2293", "01787667060"),
+    ("Humayun Kabir Shakil", "AM", "L3T2308", "01787686001"),
+    ("Kaiser Ahmed Shuvo", "SSE", "L3T2046", "01787667043"),
+    ("Minhaj Uddin", "AM", "L3T2242", "01329669231"),
+    ("Mobasshir Kaisar", "SSE", "L3T2414", "01787667074"),
+    ("Momin Mia", "SSE", "L3T2415", "01787686011"),
+    ("Moumita Saha", "SSE", "L3T1409", "01787667613"),
+    ("Rakibul Islam Raju", "AM", "L3T1291", "01313489436"),
+    ("Rana Mridha", "SSE", "L3T2428", "01787686072"),
+    ("Sabuj Mistry", "AM", "L3T2291", "01329669208"),
+    ("Shahid Sarwar Sajeeb", "SSE", "L3T2441", "01787686021"),
+)
+
+
+def normalize_wa_phone(raw_phone, country_code="880"):
+    """Normalize BD/international WhatsApp number to canonical msisdn digits + @s.whatsapp.net JID."""
+    import re as _re
+    d = _re.sub(r"\D+", "", str(raw_phone or ""))
+    if not d:
+        return "", ""
+    if d.startswith("00"):
+        d = d[2:]
+    if d.startswith("0"):
+        d = f"{country_code}{d[1:]}"
+    elif not d.startswith(country_code) and len(d) <= 10:
+        d = f"{country_code}{d}"
+    return d, f"{d}@s.whatsapp.net"
+
+
+def _seed_default_ngnc_wa_staff_conn(conn):
+    """One-time seed of Staff teams and the 16 NGNC-Engineer directory rows from WhatsApp Autopilot."""
+    for slug, tname, sort_order in DEFAULT_WA_STAFF_TEAMS:
+        conn.execute(
+            "INSERT OR IGNORE INTO wa_staff_teams (slug, name, sort_order) VALUES (?, ?, ?)",
+            (slug, tname, int(sort_order)),
+        )
+    seeded = conn.execute(
+        "SELECT value FROM wa_settings WHERE key = 'default_ngnc_staff_seeded_v1'"
+    ).fetchone()
+    if seeded and seeded["value"] == "1":
+        return
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    for name, desig, emp_code, phone in DEFAULT_NGNC_WA_STAFF:
+        digits, jid = normalize_wa_phone(phone)
+        if not digits:
+            continue
+        conn.execute(
+            """INSERT OR IGNORE INTO wa_staff
+               (name, designation, phone, phone_digits, wa_jid, employee_code, team_slug, is_active, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, 'ngnc_engineer', 1, ?)""",
+            (name, desig, phone, digits, jid, emp_code, now_str),
+        )
+    conn.execute(
+        "INSERT OR REPLACE INTO wa_settings (key, value) VALUES ('default_ngnc_staff_seeded_v1', '1')"
+    )
+
+
 def _ensure_whatsapp_tables(conn):
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS wa_groups (
@@ -2660,7 +2764,30 @@ def _ensure_whatsapp_tables(conn):
         key TEXT PRIMARY KEY,
         value TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS wa_staff_teams (
+        slug TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sort_order INTEGER DEFAULT 100
+    );
+
+    CREATE TABLE IF NOT EXISTS wa_staff (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        designation TEXT DEFAULT '',
+        phone TEXT NOT NULL,
+        phone_digits TEXT UNIQUE NOT NULL,
+        wa_jid TEXT DEFAULT '',
+        employee_code TEXT DEFAULT '',
+        team_slug TEXT DEFAULT 'ngnc_engineer',
+        is_active INTEGER DEFAULT 1,
+        notes TEXT DEFAULT '',
+        updated_at TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_staff_team ON wa_staff(team_slug);
     """)
+    _seed_default_ngnc_wa_groups_conn(conn)
+    _seed_default_ngnc_wa_staff_conn(conn)
 
 
 def db_upsert_wa_groups(groups_list):
@@ -2736,18 +2863,34 @@ def db_set_wa_group_tag(jid, group_tag, title=None):
             _ensure_whatsapp_tables(conn)
             cur = conn.execute("SELECT jid, title FROM wa_groups WHERE jid = ?", (jid,)).fetchone()
             if cur:
+                clean_title = title.strip() if isinstance(title, str) and title.strip() else None
                 conn.execute(
                     "UPDATE wa_groups SET group_tag = ?, title = COALESCE(?, title), updated_at = ? WHERE jid = ?",
-                    (tag, title, now_str, jid),
+                    (tag, clean_title, now_str, jid),
                 )
             else:
+                clean_title = title.strip() if isinstance(title, str) and title.strip() else jid
                 conn.execute(
                     "INSERT INTO wa_groups (jid, title, group_tag, auto_track, updated_at) VALUES (?, ?, ?, 1, ?)",
-                    (jid, title or jid, tag, now_str),
+                    (jid, clean_title, tag, now_str),
                 )
     finally:
         conn.close()
     return {"jid": jid, "group_tag": tag}
+
+
+def db_delete_wa_group(jid):
+    jid = (jid or "").strip()
+    if not jid:
+        return False
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            cur = conn.execute("DELETE FROM wa_groups WHERE jid = ?", (jid,))
+            return cur.rowcount > 0
+    finally:
+        conn.close()
 
 
 def db_ingest_wa_messages(items, classifier_fn):
@@ -2841,13 +2984,25 @@ def db_ingest_wa_messages(items, classifier_fn):
     return inserted
 
 
-def db_get_wa_messages(domain="relevant", category="", chat_jid="", search="", hours=72, only_unlinked=False, limit=150):
+def db_get_wa_messages(
+    domain="relevant",
+    category="",
+    chat_jid="",
+    search="",
+    hours=72,
+    only_unlinked=False,
+    tagged_only=False,
+    limit=150,
+):
     import json as _json
     conn = get_whatsapp_db()
     try:
         _ensure_whatsapp_tables(conn)
         where = ["COALESCE(g.group_tag, 'unassigned') != 'ignored'", "m.ngnc_domain != 'ignored'"]
         params = []
+
+        if tagged_only:
+            where.append("COALESCE(g.group_tag, 'unassigned') IN ('installation', 'troubleshoot', 'both')")
 
         if hours and int(hours) > 0:
             cutoff_ts = int((get_local_now() - datetime.timedelta(hours=int(hours))).timestamp())
@@ -2876,9 +3031,17 @@ def db_get_wa_messages(domain="relevant", category="", chat_jid="", search="", h
         lim = max(1, min(500, int(limit or 150)))
         params.append(lim)
         sql = f"""
-            SELECT m.*, COALESCE(g.group_tag, 'unassigned') AS group_tag
+            SELECT m.*,
+                   COALESCE(g.group_tag, 'unassigned') AS group_tag,
+                   COALESCE(s.name, '') AS staff_name,
+                   COALESCE(s.designation, '') AS staff_designation,
+                   COALESCE(s.employee_code, '') AS staff_emp_code
             FROM wa_messages m
             LEFT JOIN wa_groups g ON g.jid = m.chat_jid
+            LEFT JOIN wa_staff s ON s.phone_digits = CASE
+                WHEN m.sender_phone LIKE '0%' THEN '88' || m.sender_phone
+                ELSE m.sender_phone
+            END
             WHERE {' AND '.join(where)}
             ORDER BY m.msg_timestamp DESC, m.id DESC
             LIMIT ?
@@ -2955,6 +3118,13 @@ def db_get_wa_stats():
                    SUM(CASE WHEN group_tag IN ('installation','troubleshoot','both') THEN 1 ELSE 0 END) AS tagged_groups
                FROM wa_groups"""
         ).fetchone()
+        s_row = conn.execute(
+            """SELECT
+                   COUNT(*) AS total_staff,
+                   SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) AS active_staff,
+                   SUM(CASE WHEN team_slug = 'ngnc_engineer' AND is_active = 1 THEN 1 ELSE 0 END) AS ngnc_engineers
+               FROM wa_staff"""
+        ).fetchone()
         return {
             "total_all": int(row["total_all"] or 0),
             "today_relevant": int(row["today_relevant"] or 0),
@@ -2963,6 +3133,9 @@ def db_get_wa_stats():
             "unlinked_actionable": int(row["unlinked_actionable"] or 0),
             "total_groups": int(g_row["total_groups"] or 0),
             "tagged_groups": int(g_row["tagged_groups"] or 0),
+            "total_staff": int(s_row["total_staff"] or 0),
+            "active_staff": int(s_row["active_staff"] or 0),
+            "ngnc_engineers": int(s_row["ngnc_engineers"] or 0),
         }
     finally:
         conn.close()
@@ -3007,6 +3180,219 @@ def db_reclassify_wa_group_messages(chat_jid, classifier_fn):
                 )
     finally:
         conn.close()
+
+
+def db_get_wa_teams():
+    conn = get_whatsapp_db()
+    try:
+        _ensure_whatsapp_tables(conn)
+        rows = conn.execute(
+            """SELECT t.slug, t.name, t.sort_order,
+                      COUNT(s.id) AS total_count,
+                      SUM(CASE WHEN s.is_active = 1 THEN 1 ELSE 0 END) AS active_count
+               FROM wa_staff_teams t
+               LEFT JOIN wa_staff s ON s.team_slug = t.slug
+               GROUP BY t.slug, t.name, t.sort_order
+               ORDER BY t.sort_order ASC, t.name ASC"""
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["total_count"] = int(d.get("total_count") or 0)
+            d["active_count"] = int(d.get("active_count") or 0)
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+def db_get_wa_staff(team_slug="", active_only=False, search=""):
+    conn = get_whatsapp_db()
+    try:
+        _ensure_whatsapp_tables(conn)
+        where = []
+        params = []
+        if team_slug:
+            where.append("s.team_slug = ?")
+            params.append(team_slug.strip())
+        if active_only:
+            where.append("s.is_active = 1")
+        if search and search.strip():
+            q = f"%{search.strip()}%"
+            where.append("(s.name LIKE ? OR s.designation LIKE ? OR s.employee_code LIKE ? OR s.phone LIKE ? OR s.phone_digits LIKE ?)")
+            params.extend([q, q, q, q, q])
+        clause = ("WHERE " + " AND ".join(where)) if where else ""
+        rows = conn.execute(
+            f"""SELECT s.*, COALESCE(t.name, s.team_slug) AS team_name, COALESCE(t.sort_order, 999) AS team_sort
+                FROM wa_staff s
+                LEFT JOIN wa_staff_teams t ON t.slug = s.team_slug
+                {clause}
+                ORDER BY team_sort ASC, s.name COLLATE NOCASE ASC""",
+            params,
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_active"] = bool(d.get("is_active"))
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+def db_create_wa_staff(name, phone, designation="", employee_code="", team_slug="ngnc_engineer", notes=""):
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("Full name is required.")
+    digits, wa_jid = normalize_wa_phone(phone)
+    if not digits:
+        raise ValueError("Valid WhatsApp phone number is required.")
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    team_slug = (team_slug or "ngnc_engineer").strip() or "ngnc_engineer"
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            dup = conn.execute("SELECT id FROM wa_staff WHERE phone_digits = ?", (digits,)).fetchone()
+            if dup:
+                raise KeyError("phone_already_registered")
+            cur = conn.execute(
+                """INSERT INTO wa_staff
+                   (name, designation, phone, phone_digits, wa_jid, employee_code, team_slug, is_active, notes, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
+                (
+                    name,
+                    str(designation or "").strip(),
+                    str(phone or "").strip(),
+                    digits,
+                    wa_jid,
+                    str(employee_code or "").strip().upper(),
+                    team_slug,
+                    str(notes or "").strip(),
+                    now_str,
+                ),
+            )
+            new_id = cur.lastrowid
+            row = conn.execute(
+                """SELECT s.*, COALESCE(t.name, s.team_slug) AS team_name
+                   FROM wa_staff s LEFT JOIN wa_staff_teams t ON t.slug = s.team_slug WHERE s.id = ?""",
+                (new_id,),
+            ).fetchone()
+            res = dict(row)
+            res["is_active"] = bool(res["is_active"])
+            return res
+    finally:
+        conn.close()
+
+
+def db_update_wa_staff(staff_id, data):
+    now_str = get_local_now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            cur = conn.execute("SELECT * FROM wa_staff WHERE id = ?", (int(staff_id),)).fetchone()
+            if not cur:
+                return None
+            name = str(data["name"]).strip() if "name" in data and str(data["name"]).strip() else cur["name"]
+            desig = str(data["designation"]).strip() if "designation" in data else cur["designation"]
+            emp = str(data["employee_code"]).strip().upper() if "employee_code" in data else cur["employee_code"]
+            team_slug = (str(data["team_slug"]).strip() or cur["team_slug"]) if "team_slug" in data else cur["team_slug"]
+            notes = str(data["notes"]).strip() if "notes" in data else cur["notes"]
+            is_active = (1 if bool(data["is_active"]) else 0) if "is_active" in data else cur["is_active"]
+            phone = cur["phone"]
+            digits = cur["phone_digits"]
+            wa_jid = cur["wa_jid"]
+            if "phone" in data and str(data["phone"]).strip():
+                new_digits, new_jid = normalize_wa_phone(data["phone"])
+                if not new_digits:
+                    raise ValueError("Valid WhatsApp phone number is required.")
+                dup = conn.execute(
+                    "SELECT id FROM wa_staff WHERE phone_digits = ? AND id != ?", (new_digits, int(staff_id))
+                ).fetchone()
+                if dup:
+                    raise KeyError("phone_already_registered")
+                phone = str(data["phone"]).strip()
+                digits = new_digits
+                wa_jid = new_jid
+            conn.execute(
+                """UPDATE wa_staff
+                   SET name = ?, designation = ?, phone = ?, phone_digits = ?, wa_jid = ?,
+                       employee_code = ?, team_slug = ?, is_active = ?, notes = ?, updated_at = ?
+                   WHERE id = ?""",
+                (name, desig, phone, digits, wa_jid, emp, team_slug, is_active, notes, now_str, int(staff_id)),
+            )
+            row = conn.execute(
+                """SELECT s.*, COALESCE(t.name, s.team_slug) AS team_name
+                   FROM wa_staff s LEFT JOIN wa_staff_teams t ON t.slug = s.team_slug WHERE s.id = ?""",
+                (int(staff_id),),
+            ).fetchone()
+            res = dict(row)
+            res["is_active"] = bool(res["is_active"])
+            return res
+    finally:
+        conn.close()
+
+
+def db_delete_wa_staff(staff_id):
+    conn = get_whatsapp_db()
+    try:
+        with conn:
+            _ensure_whatsapp_tables(conn)
+            cur = conn.execute("DELETE FROM wa_staff WHERE id = ?", (int(staff_id),))
+            return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def db_get_wa_staff_report(days=7):
+    days = max(1, min(90, int(days or 7)))
+    cutoff_ts = int((get_local_now() - datetime.timedelta(days=days)).timestamp())
+    conn = get_whatsapp_db()
+    try:
+        _ensure_whatsapp_tables(conn)
+        norm_expr = "CASE WHEN m.sender_phone LIKE '0%' THEN '88' || m.sender_phone ELSE m.sender_phone END"
+        activity_rows = conn.execute(
+            f"""SELECT s.id, s.name, s.designation, s.employee_code, s.phone_digits,
+                       COALESCE(t.name, s.team_slug) AS team_name,
+                       COUNT(*) AS messages,
+                       COUNT(DISTINCT m.chat_jid) AS groups_active_in,
+                       MAX(m.created_at) AS last_message_at
+                FROM wa_messages m
+                JOIN wa_staff s ON s.phone_digits = ({norm_expr})
+                LEFT JOIN wa_staff_teams t ON t.slug = s.team_slug
+                WHERE m.direction = 'in' AND m.msg_timestamp >= ? AND m.ngnc_domain != 'ignored'
+                GROUP BY s.id, s.name, s.designation, s.employee_code, s.phone_digits, team_name
+                ORDER BY messages DESC, s.name ASC""",
+            (cutoff_ts,),
+        ).fetchall()
+
+        unmatched_rows = conn.execute(
+            f"""SELECT COALESCE(NULLIF(m.sender_phone, ''), m.sender_jid) AS sender_id,
+                       MAX(m.sender_name) AS sender_name,
+                       COUNT(*) AS messages,
+                       MAX(m.created_at) AS last_seen
+                FROM wa_messages m
+                LEFT JOIN wa_staff s ON s.phone_digits = ({norm_expr})
+                WHERE m.direction = 'in'
+                  AND m.msg_timestamp >= ?
+                  AND m.ngnc_domain != 'ignored'
+                  AND s.id IS NULL
+                  AND COALESCE(NULLIF(m.sender_phone, ''), m.sender_jid, '') != ''
+                GROUP BY sender_id
+                ORDER BY messages DESC
+                LIMIT 30""",
+            (cutoff_ts,),
+        ).fetchall()
+
+        return {
+            "days": days,
+            "activity": [dict(r) for r in activity_rows],
+            "unmatched": [dict(r) for r in unmatched_rows],
+        }
+    finally:
+        conn.close()
+
 
 
 

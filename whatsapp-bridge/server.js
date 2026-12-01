@@ -8,6 +8,7 @@ import pino from 'pino';
 import makeWASocket, {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   DisconnectReason,
   getContentType,
@@ -309,6 +310,27 @@ function scheduleReconnect() {
   }, delay);
 }
 
+async function resolveWaVersion() {
+  if (/^\d+\.\d+\.\d+$/.test(process.env.WA_VERSION || '')) {
+    return process.env.WA_VERSION.split('.').map(Number);
+  }
+  try {
+    if (typeof fetchLatestWaWebVersion === 'function') {
+      const web = await fetchLatestWaWebVersion();
+      if (web?.isLatest && Array.isArray(web.version)) {
+        return web.version;
+      }
+    }
+  } catch (err) {
+    log.warn({ err: err.message }, 'fetchLatestWaWebVersion failed; falling back');
+  }
+  try {
+    const gh = await fetchLatestBaileysVersion();
+    if (Array.isArray(gh?.version)) return gh.version;
+  } catch (_) {}
+  return [2, 3000, 1056685290];
+}
+
 async function connectWhatsApp() {
   clearReconnect();
   const gen = ++connectGeneration;
@@ -324,7 +346,8 @@ async function connectWhatsApp() {
   state.lastError = null;
 
   const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const { version } = await fetchLatestBaileysVersion();
+  const version = await resolveWaVersion();
+  console.log(`[WA-Bridge] Connecting with WA Web version ${version.join('.')}`);
 
   if (gen !== connectGeneration) return;
 
@@ -340,6 +363,10 @@ async function connectWhatsApp() {
     markOnlineOnConnect: false,
     syncFullHistory: false,
     generateHighQualityLinkPreview: false,
+    connectTimeoutMs: 60_000,
+    defaultQueryTimeoutMs: 120_000,
+    keepAliveIntervalMs: 25_000,
+    retryRequestDelayMs: 1_000,
   });
 
   sock.ev.on('creds.update', saveCreds);
@@ -493,6 +520,10 @@ app.get('/qr', requireBridgeAuth, (_req, res) => {
     ok: true,
     status: state.status,
     qr: state.lastQrDataUrl,
+    qrAvailable: state.qrAvailable,
+    phone: state.phone,
+    pushName: state.pushName,
+    lastError: state.lastError,
     generated_at: state.lastQrAt,
   });
 });
