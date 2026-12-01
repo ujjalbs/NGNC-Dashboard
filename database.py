@@ -2617,7 +2617,7 @@ def db_delete_ncss_task(task_id):
 # WhatsApp Operations Module (whatsapp_ops.db)
 # ------------------------------------------------------------------
 DEFAULT_NGNC_WA_GROUPS = (
-    ("120363047149123050@g.us", "SAT & NGNC", "both"),
+    ("120363047149123050@g.us", "SAT & NGNC", "sat"),
     ("120363211529202689@g.us", "NGNC(B2B,Infra)Troubleshooting", "troubleshoot"),
     ("120363227435886041@g.us", "NGNC(B2B,Infra)Installation", "installation"),
 )
@@ -2736,6 +2736,24 @@ def _prune_to_core_wa_groups_conn(conn):
     )
 
 
+def _migrate_sat_group_domain_conn(conn):
+    """One-time migration separating SAT & NGNC group messages into dedicated 'sat' domain."""
+    done = conn.execute(
+        "SELECT value FROM wa_settings WHERE key = 'migrate_sat_group_domain_v1'"
+    ).fetchone()
+    if done and done["value"] == "1":
+        return
+    sat_jid = "120363047149123050@g.us"
+    conn.execute("UPDATE wa_groups SET group_tag = 'sat' WHERE jid = ? AND group_tag IN ('both', 'unassigned')", (sat_jid,))
+    conn.execute(
+        "UPDATE wa_messages SET ngnc_domain = 'sat' WHERE chat_jid = ? AND ngnc_domain IN ('installation', 'troubleshoot')",
+        (sat_jid,),
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO wa_settings (key, value) VALUES ('migrate_sat_group_domain_v1', '1')"
+    )
+
+
 def _ensure_whatsapp_tables(conn):
     conn.executescript("""
     CREATE TABLE IF NOT EXISTS wa_groups (
@@ -2804,6 +2822,7 @@ def _ensure_whatsapp_tables(conn):
     """)
     _seed_default_ngnc_wa_groups_conn(conn)
     _prune_to_core_wa_groups_conn(conn)
+    _migrate_sat_group_domain_conn(conn)
     _seed_default_ngnc_wa_staff_conn(conn)
 
 
@@ -3049,7 +3068,7 @@ def db_get_wa_messages(
             where.append("m.ngnc_domain IN ('installation', 'troubleshoot', 'sat')")
         elif domain == "sat":
             where.append(
-                "(m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat' OR m.chat_jid = '120363047149123050@g.us' OR LOWER(m.chat_title) LIKE '%sat%')"
+                "(m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat')"
             )
             where.append("m.ngnc_domain IN ('installation', 'troubleshoot', 'sat')")
         elif domain in ("installation", "troubleshoot", "general"):
@@ -3148,7 +3167,7 @@ def db_get_wa_stats():
                    SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain IN ('installation','troubleshoot','sat') THEN 1 ELSE 0 END) AS today_relevant,
                    SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain = 'installation' THEN 1 ELSE 0 END) AS today_installation,
                    SUM(CASE WHEN m.created_at LIKE ? AND m.ngnc_domain = 'troubleshoot' THEN 1 ELSE 0 END) AS today_troubleshoot,
-                   SUM(CASE WHEN m.created_at LIKE ? AND (m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat' OR m.chat_jid = '120363047149123050@g.us' OR LOWER(m.chat_title) LIKE '%sat%') AND m.ngnc_domain IN ('installation','troubleshoot','sat') THEN 1 ELSE 0 END) AS today_sat,
+                   SUM(CASE WHEN m.created_at LIKE ? AND (m.ngnc_domain = 'sat' OR COALESCE(g.group_tag, '') = 'sat') AND m.ngnc_domain IN ('installation','troubleshoot','sat') THEN 1 ELSE 0 END) AS today_sat,
                    SUM(CASE WHEN m.ngnc_domain IN ('installation','troubleshoot','sat') AND (m.linked_task_id IS NULL OR m.linked_task_id = '') AND m.is_resolution = 0 THEN 1 ELSE 0 END) AS unlinked_actionable
                FROM wa_messages m
                LEFT JOIN wa_groups g ON g.jid = m.chat_jid

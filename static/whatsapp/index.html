@@ -127,6 +127,7 @@
     }
     .msg-card.installation { border-left-color: var(--sky); }
     .msg-card.troubleshoot { border-left-color: var(--orange); }
+    .msg-card.sat { border-left-color: #a855f7; }
     .msg-head {
       display: flex; justify-content: space-between; align-items: flex-start;
       gap: 10px; flex-wrap: wrap; margin-bottom: 6px;
@@ -491,7 +492,7 @@
       const el = document.getElementById('feedContainer');
       if (!list.length) {
         el.innerHTML = `<div class="msg-card" style="text-align:center;color:var(--muted);padding:28px;">
-          No matching NGNC Installation or Troubleshoot WhatsApp messages in this filter window.
+          No matching NGNC WhatsApp messages in this filter window.
         </div>`;
         return;
       }

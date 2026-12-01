@@ -2,6 +2,18 @@
 
 ---
 
+## v1.10.7 (2026-12-01) — Isolated `SAT & NGNC` Group Domain (`sat`) & Purple `SAT` Feed Cards
+
+### Fixes
+- **Separated `SAT & NGNC` Group Into Pure `sat` Domain ([database.py](file:///D:/AI-Projects/NGNC-Dashboard/database.py), [static/whatsapp/index.html](file:///D:/AI-Projects/NGNC-Dashboard/static/whatsapp/index.html))**:
+  - Updated default `group_tag` for `SAT & NGNC` (`120363047149123050@g.us`) from `both` to **`sat`** (`SAT Only`), and added one-time DB migration (`migrate_sat_group_domain_v1`) reclassifying existing `SAT & NGNC` messages to `ngnc_domain = 'sat'`.
+  - Messages in **SAT Only** now render with purple borders (`.msg-card.sat`) and purple **`SAT`** badges instead of orange `TROUBLESHOOT`, and **`TROUBLESHOOT`** KPI strictly counts `NGNC(B2B,Infra)Troubleshooting` without overlapping `SAT & NGNC` (`INSTALLATION` + `TROUBLESHOOT` + `SAT` = `TODAY RELEVANT`).
+- **Versioned Artifacts (`v1.10.7`)**:
+  - `builds/NGNC-Dashboard-Desktop-v1.10.7.exe`
+  - `builds/NGNC-Dashboard-Android-v1.10.7.apk`
+
+---
+
 ## v1.10.6 (2026-12-01) — Dedicated SAT KPI Counter & SAT Only Menu Across All Platforms
 
 ### Additions
